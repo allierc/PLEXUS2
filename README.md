@@ -22,6 +22,7 @@ Graphs can be coupled through three types of relationships:
 
 PLEXUS distinguishes between functions governing state evolution and functions governing structural evolution.
 
+### State evolution
 State-evolution functions act on subsets of states, graphs, and coupling relationships, producing increments to the system state:
 
 $$
@@ -49,6 +50,8 @@ f_i(\mathbf{X_i},G_i,C_i)
 $$
 
 If the individual state-evolution functions are differentiable, their sum and the resulting Euler evolution map are also differentiable, provided the graph topology and coupling structure are fixed during the differentiation step. This allows the learnable parameters $\theta_i$ of the individual functions to be optimized jointly against target trajectories or energy functions using gradient-based optimization.
+
+### Structural evolution
 
 Structural-evolution functions modify the organization of graphs and coupling relationships, including graph topology, membership, and connectivity. Unlike state increments, structural transformations are applied sequentially, as their composition is generally noncommutative:
 
