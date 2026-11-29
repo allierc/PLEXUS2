@@ -20,7 +20,9 @@ Graphs can be coupled through three types of relationships:
 2. shared nodes: nodes belonging to multiple graphs.
 3. supernodes: nodes containing an entire graph or subgraph.
 
-Each function acts on subsets of states, graphs, and coupling relationships, and produces a state increment:
+PLEXUS distinguishes between functions governing state evolution and functions governing structural evolution.
+
+State-evolution functions act on subsets of states, graphs, and coupling relationships, producing increments to the system state:
 
 $$
 \Delta \mathbf{X_i} = f_i(\mathbf{X_i}, G_i, C_i)
