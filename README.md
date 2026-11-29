@@ -1,6 +1,6 @@
-#PLEXUS
+# PLEXUS
 
-
+![exp34_flat_vesicle](exp34_flat_vesicle.gif)
 
 PLEXUS represents a cell tissue as a dynamical system composed of graphs, states, coupling relationships, and differentiable functions. We define the system at time $t$ as:
 
@@ -10,46 +10,31 @@ $$
 
 where:
 
-$\mathcal{G}(t) = {G_1(t), \ldots, G_n(t)}$ is a collection of graphs.
-
-$\mathbf{X}(t)$ is the collection of states associated with graph elements.
-
-$\mathcal{F} = {f_1, \ldots, f_m}$ is a collection of functions governing state and structural evolution.
-
-$C(t)$ describes the coupling relationships between graphs.
+- $\mathcal{G}(t) = \{G_1(t), \ldots, G_n(t)\}$ is a collection of graphs.
+- $\mathbf{X}(t)$ is the collection of states associated with graph elements.
+- $\mathcal{F} = \{f_1, \ldots, f_m\}$ is a collection of functions governing state and structural evolution.
+- $C(t)$ describes the coupling relationships between graphs.
 
 Graphs can be coupled through three types of relationships:
+1. cross-graph edges: edges connecting nodes belonging to different graphs.
+2. shared nodes: nodes belonging to multiple graphs.
+3. supernodes: nodes containing an entire graph or subgraph.
 
-Cross-graph edges: edges connecting nodes belonging to different graphs.
-
-Shared nodes: nodes belonging to multiple graphs.
-
-Supernodes: nodes containing an entire graph or subgraph.
-
-PLEXUS distinguishes between functions governing state evolution and functions governing structural evolution.
-
-State evolution
-
-State-evolution functions act on subsets of states, graphs, and coupling relationships, and produce state increments:
+Each function acts on subsets of states, graphs, and coupling relationships, and produces a state increment:
 
 $$
-\Delta \mathbf{X}_i =
-f_i(\mathbf{X}_i, G_i, C_i; \theta_i)
+\Delta \mathbf{X_i} = f_i(\mathbf{X_i}, G_i, C_i; \theta_i)
 $$
 
 where:
-
-$\mathbf{X}_i \subseteq \mathbf{X}$ is the subset of states accessed by the function.
-
-$G_i \subseteq \mathcal{G}$ is the subset of graphs involved.
-
-$C_i \subseteq C$ is the subset of coupling relationships involved.
+- $\mathbf{X_i} \subseteq \mathbf{X}$ is the subset of states accessed by the function.
+- $G_i \subseteq \mathcal{G}$ is the subset of graphs involved.
+- $C_i \subseteq C$ is the subset of coupling relationships involved.
 
 The global state increment is obtained by summing the contributions of all state-evolution functions:
 
 $$
-\Delta \mathbf{X} =
-\sum_{i=1}^{m} \Delta \mathbf{X}_i
+\Delta \mathbf{X} = \sum_{i=1}^{m} \Delta \mathbf{X_i}
 $$
 
 The system evolves through Euler integration:
@@ -58,10 +43,8 @@ $$
 \mathbf{X}(t+\Delta t) =
 \mathbf{X}(t) +
 \Delta t \sum_{i=1}^{m}
-f_i(\mathbf{X}_i,G_i,C_i;\theta_i)
+f_i(\mathbf{X_i},G_i,C_i;\theta_i)
 $$
-
-Structural evolution
 
 Structural-evolution functions modify the organization of graphs and coupling relationships, including graph topology, membership, and connectivity. Unlike state increments, structural transformations are applied sequentially, as their composition is generally noncommutative:
 
@@ -72,8 +55,7 @@ $$
 where $E_k$ is a structural-evolution function acting on the system representation. In general, the order of structural transformations matters:
 
 $$
-E_2(E_1(\mathcal{D})) \neq
-E_1(E_2(\mathcal{D}))
+E_2(E_1(\mathcal{D})) \neq E_1(E_2(\mathcal{D}))
 $$
 
 Structural evolution can include the creation or removal of relationships, changes in graph membership, cell growth, division, and death.
@@ -87,9 +69,7 @@ Graph structures and coupling relationships can evolve during simulation. In par
 ```bash
 conda env create -f envs/environment.linux.yaml   # or envs/environment.mac.yaml
 conda activate plexus
-```
 
-`environment.linux.yaml` is the environment the runs were made in (NVIDIA GPU, CUDA 12.8); `environment.mac.yaml` has the same packages unpinned and runs the watcher and the specs, not the Warp scenes of exp09 and exp10.
 
 ## Run
 
