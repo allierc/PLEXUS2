@@ -5,7 +5,7 @@
 PLEXUS represents a cell tissue as a dynamical system composed of graphs, states, coupling relationships, and differentiable functions. We define the system at time $t$ as:
 
 $$
-\mathcal{D}(t) = (\mathcal{G}(t), \mathbf{X}(t), \mathcal{F}, C(t))
+\mathcal{D}(t) = (\mathcal{F}, \mathbf{X}(t), \mathcal{G}(t), C(t))
 $$
 
 where:
