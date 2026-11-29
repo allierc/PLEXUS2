@@ -10,9 +10,9 @@ $$
 
 where:
 
-- $\mathcal{G}(t) = \{G_1(t), \ldots, G_n(t)\}$ is a collection of graphs.
-- $\mathbf{X}(t)$ is the collection of states associated with graph elements.
 - $\mathcal{F} = \{f_1, \ldots, f_m\}$ is a collection of functions governing state and structural evolution.
+- $\mathbf{X}(t)$ is the collection of states associated with graph elements.
+- $\mathcal{G}(t) = \{G_1(t), \ldots, G_n(t)\}$ is a collection of graphs.
 - $C(t)$ describes the coupling relationships between graphs.
 
 Graphs can be coupled through three types of relationships:
@@ -23,7 +23,7 @@ Graphs can be coupled through three types of relationships:
 Each function acts on subsets of states, graphs, and coupling relationships, and produces a state increment:
 
 $$
-\Delta \mathbf{X_i} = f_i(\mathbf{X_i}, G_i, C_i; \theta_i)
+\Delta \mathbf{X_i} = f_i(\mathbf{X_i}, G_i, C_i)
 $$
 
 where:
@@ -43,8 +43,10 @@ $$
 \mathbf{X}(t+\Delta t) =
 \mathbf{X}(t) +
 \Delta t \sum_{i=1}^{m}
-f_i(\mathbf{X_i},G_i,C_i;\theta_i)
+f_i(\mathbf{X_i},G_i,C_i)
 $$
+
+If the individual state-evolution functions are differentiable, their sum and the resulting Euler evolution map are also differentiable, provided the graph topology and coupling structure are fixed during the differentiation step. This allows the learnable parameters $\theta_i$ of the individual functions to be optimized jointly against target trajectories or energy functions using gradient-based optimization.
 
 Structural-evolution functions modify the organization of graphs and coupling relationships, including graph topology, membership, and connectivity. Unlike state increments, structural transformations are applied sequentially, as their composition is generally noncommutative:
 
@@ -57,12 +59,6 @@ where $E_k$ is a structural-evolution function acting on the system representati
 $$
 E_2(E_1(\mathcal{D})) \neq E_1(E_2(\mathcal{D}))
 $$
-
-Structural evolution can include the creation or removal of relationships, changes in graph membership, cell growth, division, and death.
-
-If the individual state-evolution functions are differentiable, their sum and the resulting Euler evolution map are also differentiable, provided the graph topology and coupling structure are fixed during the differentiation step. This allows the learnable parameters $\theta_i$ of the individual functions to be optimized jointly against target trajectories or energy functions using gradient-based optimization.
-
-Graph structures and coupling relationships can evolve during simulation. In particular, cells are represented as supernodes containing graphs of material points or vertices. Cell growth, division, and death can change graph membership and topology without changing the dimensions of the underlying state tensors. This is achieved using a fixed reservoir of material points or vertices, with active elements changing over time. Cell division, for example, partitions the parent cell's material points between its two daughter cells, preserving the underlying state tensor dimensions.
 
 ## Installation
 
