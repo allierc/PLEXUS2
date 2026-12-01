@@ -315,6 +315,13 @@ def _spec_by_id(spec_path) -> bool:
 ACT_CMAP = {"name": None, "lo": 0.25, "hi": 1.0}       # `--act-cmap viridis` (Cedric, 2026-11-14, exp05: "plot the activity of cells, from blue not active to yellow active"): the activator through this matplotlib map from `lo` to `hi` of it (viridis 0.25 = blue #3b528b, 1.0 = yellow #fde725) instead of white to red
 
 
+def scalar_rgb(v, top, cmap="viridis"):
+    """[n] values -> [n, 3] uint8 through the matplotlib map `cmap`, 0 at its low end, `top` and above at its high end."""
+    import matplotlib
+    s_ = np.clip(np.asarray(v, np.float64) / max(float(top), 1e-12), 0.0, 1.0)
+    return np.clip(np.rint(np.asarray(matplotlib.colormaps[cmap](s_))[..., :3] * 255.0), 0, 255).astype(np.uint8).reshape(-1, 3)
+
+
 def act_rgb(a, a_top):
     """[n] activator -> [n, 3] uint8: white at 0, RED at a_top and above, linear between; with `--act-cmap` the map's colour at lo + s (hi - lo), s = clip(a / a_top, 0, 1)."""
     s = np.clip(np.asarray(a, np.float64) / max(float(a_top), 1e-12), 0.0, 1.0)
@@ -379,7 +386,7 @@ def read_spec(d):
 
 def _time_unit(spec):
     """(unit, scale): the clock's unit and the factor from the spec's time unit to it. `units.time_s` 60: min, 3600: h (scale 1); any other
-    (exp05: 600 s, ten minutes) in hours when the run lasts 10 h or more, else in minutes; no unit: frames."""
+    (exp05: 600 s, ten minutes) in hours when the run lasts 10 h or more, in minutes down to 1 min, below that in s, ms or µs; no unit: frames."""
     g = spec.get("general", {})
     ts = float((g.get("units") or spec.get("units") or {}).get("time_s", 0) or 0)
     if abs(ts - 60.0) < 1e-6:
@@ -388,6 +395,8 @@ def _time_unit(spec):
         return "h", 1.0
     if ts > 0:
         T_s = float(g.get("n_frames", 0)) * float(g.get("dt", 1.0)) * ts
+        if T_s < 60.0:                                                                  # a run of molecules: microseconds, milliseconds or seconds
+            return ("µs", ts * 1e6) if T_s < 1e-2 else ("ms", ts * 1e3) if T_s < 10.0 else ("s", ts)
         return ("h", ts / 3600.0) if T_s >= 36000.0 else ("min", ts / 60.0)
     return "frames", 1.0
 
@@ -409,6 +418,11 @@ def time_axis(spec, ticks_or_rows):
 POINT_VOLUME = {"v": None}                           # `--point-volume V`: over the spec's own (exp05's MPM cells: a ball of volume 1 seeded with 125 points by voronoi_parent, 0.008, and their spec names no point_spacing)
 SECTION_SLAB = {"h": None}                           # `--section-slab H` (Cedric, 2026-11-15, exp05: "render from now two panels full view and cross section"): the second panel of `--section` shows only the cells within H length units of the plane through the tissue's centre, seen face-on (a thin slice), instead of the whole far half
 SECTION_VIEW = {"cam": None}                         # `--section-view elev,azim`: the camera of the cross-section panel (default: the main camera's)
+SECTION_WHOLE = {"on": False}                        # `--section-whole`: with `--dots` and `--section-slab`, a body is kept or left out WHOLE by its centre's distance to the plane (no body cut)
+BOND_PAIRS = []                                      # `--bond-pairs A-B ...`: an inset, the held bonds (live junction rows of rho > 0.5) of each pair of cell types against time
+CHAIN_LENGTH = {"groups": []}                        # `--chain-length TYPE [A+B ...]`: one inset per group, the distribution of the end-to-end length of those types' chains (the spec's seed `chains`)
+BODY_SIZE = {"groups": [], "torn": None}            # `--body-size A+B+Osk`: an inset, the distribution of each body's size (radius of gyration of its points); `--mark-torn F`: a body grown past F x its frame-0 size drawn white
+BOND_LINES = {"on": False}                           # `--bond-lines`: with `--dots`, every held bond (junction rho > 0.5) a thin white line between the two bodies' centres
 NO_INSETS = {"on": False}                            # `--no-insets` (same message: "remove plot curves"): no inset column; the frame is the 3-D panel(s) alone, with the clock
 CELL_CUT = {"on": False}                              # `--cell-cut`: with a cut, the section is CELL BY CELL as the watcher draws `near_side: far` (live_movie._iso_cells_poly): a cell whose centroid lies on the camera's side of the plane through the centre of the live points is left out whole, every other cell is drawn whole, nothing clipped
 FAMILY = {"n": None, "cells": None}                     # `--family N` (with --dots): draw, and frame the camera on, the cells of family N only (1-based, the number the movie prints on it); "cells": row -> slots of its live cells
@@ -451,7 +465,7 @@ class MPMRun:
         if str(_pl.get("cell_colours", "")).lower() == "type" and _pl.get("colors") and "cell__node_type" in z.files and "cell__type_names" in z.files:
             import matplotlib.colors as _mc
             _names = [str(x) for x in z["cell__type_names"]]
-            _tc = {str(k): np.asarray(_mc.to_rgb(v)) * 255.0 for k, v in _pl["colors"].items()}
+            _tc = {str(k): np.asarray(_mc.to_rgb(v)) * 255.0 for k, v in {**_pl["colors"], **TYPE_COLOURS}.items()}
             _nt = z["cell__node_type"]
             _nt = np.rint(_nt[-1] if _nt.ndim == 2 else _nt).astype(np.int64)
             self.type_rgb = np.stack([_tc.get(_names[t], np.array([200.0, 200.0, 200.0])) if 0 <= t < len(_names) else np.array([200.0, 200.0, 200.0]) for t in _nt])
@@ -820,6 +834,110 @@ def tile_count_by_type(t, series, k, unit, ylim_top):
     return _finish(plt, fig, ax)
 
 
+def _type_colour(R, nm):
+    return TYPE_COLOURS.get(nm) or (((R.spec or {}).get("plotting") or {}).get("colors") or {}).get(nm) or "white"
+
+
+def bond_pair_series(R):
+    """[(label, colour, held bonds per row)] for every pair of `--bond-pairs` ("Osk-A": junction rows of an Osk cell and an A cell), coloured by the pair's second type."""
+    z, nt = R.z, R.node_type
+    out = []
+    for pair in BOND_PAIRS:
+        a, b = pair.split("-")
+        ia, ib = R.type_names.index(a), R.type_names.index(b)
+        n = np.zeros(R.rows)
+        for r in range(R.rows):
+            h = np.asarray(z["junction__occ"][r]).astype(bool) & (np.asarray(z["junction__rho"][r])[:, 0] > 0.5)
+            ta = nt[np.rint(np.asarray(z["junction__ca"][r])[h, 0]).astype(np.int64)]
+            tb = nt[np.rint(np.asarray(z["junction__cb"][r])[h, 0]).astype(np.int64)]
+            n[r] = float((((ta == ia) & (tb == ib)) | ((ta == ib) & (tb == ia))).sum())
+        out.append((f"{a}-{b}", _type_colour(R, b), n))
+    return out
+
+
+def chain_lengths(R, tn):
+    """[rows, chains] end-to-end length (nm, or model units without `units.length_um`) of the chains of type `tn`: its cells in slot order, m per chain (the spec's seed `chains` entry of that kind)."""
+    ch = [c for sd in (R.spec.get("seed") or []) for c in (sd.get("chains") or []) if c.get("kind") == tn]
+    if not ch:
+        raise ValueError(f"--chain-length {tn}: the spec's seed has no chains of `{tn}`")
+    m = int(ch[0]["m"])
+    ids = np.flatnonzero(R.node_type == R.type_names.index(tn)).reshape(-1, m)
+    cp = np.asarray(R.z["cell__pos"], np.float64)
+    return np.linalg.norm(cp[:, ids[:, -1]] - cp[:, ids[:, 0]], axis=-1) * (1000.0 * R.um if R.um > 0 else 1.0)
+
+
+def body_sizes(R):
+    """[rows, cells] each body's radius of gyration (nm, or model units without `units.length_um`): the rms distance of its live points from their mean (cached on R)."""
+    if getattr(R, "_rg", None) is None:
+        z = R.z
+        nC = int(z["cell__pos"].shape[1])
+        out = np.zeros((R.rows, nC))
+        for r in range(R.rows):
+            occ = np.asarray(z["pt__occ"][r]).astype(bool)
+            X = np.asarray(z["pt__pos"][r], np.float64)[occ]
+            p = np.rint(np.asarray(z["pt__pid"][r])[occ, 0]).astype(np.int64)
+            n = np.maximum(np.bincount(p, minlength=nC), 1).astype(float)
+            c = np.stack([np.bincount(p, X[:, d], minlength=nC) for d in range(3)], 1) / n[:, None]
+            out[r] = np.sqrt(np.bincount(p, ((X - c[p]) ** 2).sum(1), minlength=nC) / n)
+        R._rg = out * (1000.0 * R.um if R.um > 0 else 1.0)
+    return R._rg
+
+
+def tile_body_size(series, k, bins, len_unit):
+    """The distribution of the bodies' size at row k, one per type of `series` [(type, size [rows, bodies], colour)], over row 0's outline in white; log axes on counts,
+    so the few torn bodies of the tail show."""
+    plt, fig = _fig(TILE)
+    ax = fig.add_axes(_rect(right=0.86 if len(series) > 1 else 0.96))
+    for tn, S, colour in series:
+        ax.hist(S[0], bins=bins, histtype="step", color="white", lw=1.0)
+        ax.hist(S[k], bins=bins, histtype="stepfilled" if len(series) == 1 else "step", color=colour, lw=1.6, alpha=0.9)
+    ax.set_xscale("log"); ax.set_yscale("log")
+    ax.set_ylim(0.8, 2.0 * max(S.shape[1] for _, S, _ in series)); ax.set_xlim(bins[0], bins[-1])
+    tk = [v for v in (0.5, 1, 2, 5, 10, 20, 50, 100) if bins[0] <= v <= bins[-1]]
+    ax.set_xticks(tk); ax.set_xticklabels([f"{v:g}" for v in tk]); ax.xaxis.set_minor_formatter(__import__("matplotlib.ticker").ticker.NullFormatter())
+    if len(series) > 1:
+        for j, (tn, _, colour) in enumerate(series):
+            ax.text(1.01, 0.95 - 0.12 * j, tn, color=colour, fontsize=AXIS_FONT - 1, transform=ax.transAxes, va="top")
+    ax.set_xlabel(f"body size, radius of gyration ({len_unit})", color="white", fontsize=AXIS_FONT)
+    _ylabel(ax, "bodies (number)")
+    return _finish(plt, fig, ax)
+
+
+def tile_bond_pairs(t, series, k, unit, ylim_top):
+    """Held bonds against time, one curve per pair of types in its colour, labelled at its end, a cursor at the frame."""
+    plt, fig = _fig(TILE)
+    ax = fig.add_axes(_rect(right=0.86))
+    for lab, col, n in series:
+        ax.plot(t, n, color=col, lw=0.8, alpha=0.35)
+        ax.plot(t[: k + 1], n[: k + 1], color=col, lw=1.8)
+        ax.plot([t[k]], [n[k]], "o", color=col, ms=4)
+        ax.text(t[-1], n[-1], " " + lab, color=col, fontsize=AXIS_FONT - 1, va="center")
+    ax.axvline(t[k], color="white", lw=0.6, alpha=0.5)
+    ax.set_xlim(t[0], t[-1]); ax.set_ylim(0, ylim_top)
+    ax.set_xlabel(f"time ({unit})", color="white", fontsize=AXIS_FONT)
+    _ylabel(ax, "held bonds (number)")
+    return _finish(plt, fig, ax)
+
+
+def tile_length_hist(series, k, bins, len_unit):
+    """The distribution of the chains' end-to-end length at row k, one per type of `series` [(type, L [rows, chains], colour)]: filled in the type's colour (overlaid
+    translucent when several) over row 0's outline in white; counts on a log axis, so a lone stretched chain shows."""
+    plt, fig = _fig(TILE)
+    ax = fig.add_axes(_rect(right=0.86 if len(series) > 1 else 0.96))
+    for tn, L, colour in series:
+        ax.hist(L[0], bins=bins, histtype="step", color="white", lw=1.0)
+        ax.hist(L[k], bins=bins, color=colour, alpha=0.85 if len(series) == 1 else 0.6)
+    ax.set_yscale("log"); ax.set_ylim(0.8, 2.0 * max(L.shape[1] for _, L, _ in series))
+    ax.set_xlim(bins[0], bins[-1])
+    names = " and ".join(tn for tn, _, _ in series)
+    if len(series) > 1:
+        for j, (tn, _, colour) in enumerate(series):
+            ax.text(1.01, 0.95 - 0.12 * j, tn, color=colour, fontsize=AXIS_FONT - 1, transform=ax.transAxes, va="top")
+    ax.set_xlabel(f"{names} end-to-end length ({len_unit})", color="white", fontsize=AXIS_FONT)
+    _ylabel(ax, "molecules (number)")
+    return _finish(plt, fig, ax)
+
+
 def tile_volume(t, mean, p10, p90, k, unit, ylim_top, vol_unit):
     plt, fig = _fig(TILE)
     ax = fig.add_axes(_rect())
@@ -834,8 +952,8 @@ def tile_volume(t, mean, p10, p90, k, unit, ylim_top, vol_unit):
     return _finish(plt, fig, ax)
 
 
-def legend(frame, a_top, label, x0=28, y0=None):
-    """The colour bar under the cells: white at 0 to red at a_top, the two numbers and what the colour is OF."""
+def legend(frame, a_top, label, x0=28, y0=None, cmap=None):
+    """The colour bar under the cells: white at 0 to red at a_top (or the matplotlib map `cmap`), the two numbers and what the colour is OF."""
     from PIL import Image, ImageDraw, ImageFont
     import matplotlib
     im = Image.fromarray(frame); dr = ImageDraw.Draw(im)
@@ -843,7 +961,7 @@ def legend(frame, a_top, label, x0=28, y0=None):
     H = frame.shape[0]
     y0 = H - 92 if y0 is None else y0
     W = 260
-    bar = act_rgb(np.linspace(0, a_top, W), a_top)
+    bar = act_rgb(np.linspace(0, a_top, W), a_top) if cmap is None else scalar_rgb(np.linspace(0, a_top, W), a_top, cmap)
     im.paste(Image.fromarray(np.repeat(bar[None], 14, axis=0)), (x0, y0 + 26))
     dr.rectangle([x0 - 1, y0 + 25, x0 + W, y0 + 40], outline=(255, 255, 255))
     dr.text((x0, y0), label, fill=(255, 255, 255), font=font)
@@ -989,6 +1107,10 @@ def _draw_dots(pl, R, k, X, live, a, a_top, cells, cut, c0, view):
             for c in np.unique(owner[ok][np.isin(nt[owner[ok]], kt)]).tolist():
                 m_ = owner == c
                 keep[m_] = bool((dv[m_] < 0.0).any())
+        if SECTION_WHOLE["on"] and SECTION_SLAB["h"]:
+            nb = int(owner.max()) + 1
+            dvc = np.bincount(owner, dv, nb) / np.maximum(np.bincount(owner, minlength=nb), 1)
+            keep = np.abs(dvc[owner]) <= float(SECTION_SLAB["h"])
         P, owner = P[keep], owner[keep]
         nuc_pts = nuc_pts[keep] if nuc_pts is not None else None
     if len(P) == 0:
@@ -997,6 +1119,11 @@ def _draw_dots(pl, R, k, X, live, a, a_top, cells, cut, c0, view):
     tab = np.zeros((int(uc.max()) + 1, 3), np.float64)
     for c in uc.tolist():
         tab[c] = cell_rgb_R(R, c) if by_id(R) else act_rgb([a[c]], a_top)[0]
+    if BODY_SIZE["torn"]:                                   # `--mark-torn F`: the bodies grown past F x their frame-0 size, white
+        rg = body_sizes(R)
+        torn = np.flatnonzero(rg[k] > float(BODY_SIZE["torn"]) * rg[0])
+        torn = torn[torn < len(tab)]
+        tab[torn] = 255.0
     if MARK_COLOURS and getattr(R, "node_type", None) is not None:          # `--mark-colours`: the cells of these types in their own colour, over the activity colours
         import matplotlib.colors as _mcm
         ntt = getattr(R, "node_type_t", None)
@@ -1023,6 +1150,53 @@ def _draw_dots(pl, R, k, X, live, a, a_top, cells, cut, c0, view):
     cloud["rgb"] = np.clip(rgb, 0, 255).astype(np.uint8)
     pl.add_mesh(cloud, name="cell_dots", scalars="rgb", rgb=True, style="points", point_size=2.0 * r / wpp, render_points_as_spheres=True, lighting=False,
                 ambient=1.0, diffuse=0.0, specular=0.0, show_scalar_bar=False, reset_camera=False)
+    if BOND_LINES["on"] and "junction__ca" in R.z.files:
+        _draw_bond_lines(pl, R, k, cut, c0, view)
+
+
+def _draw_bond_lines(pl, R, k, cut, c0, view):
+    """Row k's held bonds (live junction rows of rho > 0.5) as thin white lines between the two bodies' centres; in a cut panel only the bonds whose two bodies are drawn
+    (both centres in the slab, or both on the far side)."""
+    import pyvista as pv
+    z = R.z
+    h = np.asarray(z["junction__occ"][k]).astype(bool) & (np.asarray(z["junction__rho"][k])[:, 0] > 0.5)
+    if not h.any():
+        return
+    ca = np.rint(np.asarray(z["junction__ca"][k])[h, 0]).astype(np.int64)
+    cb = np.rint(np.asarray(z["junction__cb"][k])[h, 0]).astype(np.int64)
+    cp = np.asarray(z["cell__pos"][k], np.float64)
+    A, B = cp[ca], cp[cb]
+    if cut:
+        da, db = (A - np.asarray(c0)) @ np.asarray(view), (B - np.asarray(c0)) @ np.asarray(view)
+        hh = SECTION_SLAB["h"]
+        m = ((np.abs(da) <= hh) & (np.abs(db) <= hh)) if hh else ((da <= 0.0) & (db <= 0.0))
+        A, B = A[m], B[m]
+    if len(A) == 0:
+        return
+    BOND_SEGS[id(pl)] = (A, B)
+
+
+BOND_SEGS = {}                                       # id(plotter) -> (A, B) [n, 3]: the bonds of the row just drawn, laid over the inked frame (inside the bodies they would be hidden)
+
+
+def overlay_bonds(img, pl):
+    """The bonds of `pl`'s row as 1 px white lines over its inked frame `img` [H, W, 3], each end projected through the plotter's camera."""
+    seg = BOND_SEGS.pop(id(pl), None)
+    if seg is None or not len(seg[0]):
+        return img
+    from PIL import Image, ImageDraw
+    H, W = img.shape[:2]
+    M = np.array([[pl.camera.GetCompositeProjectionTransformMatrix(W / H, -1, 1).GetElement(i, j) for j in range(4)] for i in range(4)])
+    def px(P):
+        q = np.c_[P, np.ones(len(P))] @ M.T
+        q = q[:, :2] / q[:, 3:4]
+        return np.c_[(q[:, 0] + 1.0) * 0.5 * W, (1.0 - q[:, 1]) * 0.5 * H]
+    a, b = px(seg[0]), px(seg[1])
+    im = Image.fromarray(img)
+    dr = ImageDraw.Draw(im)
+    for p, q in zip(a, b):
+        dr.line([tuple(p), tuple(q)], fill=(255, 255, 255), width=1)
+    return np.array(im)
 
 
 def _dots_ink():
@@ -1203,6 +1377,19 @@ def render(run, out_mp4, out_png, seconds=10.0, stride=None, cam=None, cut=False
     if kind == "mpm" and junction_on(R):
         Sj, jcols, jlabs = junction_series(R)
         jun = (Sj, jcols, jlabs, 1.05 * max(float(Sj.max()), 1e-9))
+    bonds = bond_pair_series(R) if (kind == "mpm" and BOND_PAIRS) else None
+    bsizes = []
+    for grp in (BODY_SIZE["groups"] if kind == "mpm" else []):
+        rg = body_sizes(R)
+        ser = [(tn, rg[:, R.node_type == R.type_names.index(tn)], _type_colour(R, tn)) for tn in grp.split("+")]
+        lo_, hi_ = max(1e-3, 0.8 * float(rg[0][rg[0] > 0].min())), 1.2 * float(rg.max())
+        bsizes.append((ser, np.geomspace(lo_, hi_, 41), "nm" if R.um > 0 else "model units"))
+    clens = []
+    for grp in (CHAIN_LENGTH["groups"] if kind == "mpm" else []):
+        tns = grp.split("+")
+        Ls = [chain_lengths(R, tn) for tn in tns]
+        top = 1.05 * max(float(L.max()) for L in Ls)
+        clens.append(([(tn, L, _type_colour(R, tn)) for tn, L in zip(tns, Ls)], np.linspace(0.0, top, 41), "nm" if R.um > 0 else "model units"))
     pul = None
     if kind == "mpm" and pull_on(R):
         Fp, pcols, plabs, ppeak = pull_series(R)
@@ -1253,6 +1440,14 @@ def render(run, out_mp4, out_png, seconds=10.0, stride=None, cam=None, cut=False
     if BARE["on"] and BARE["zoom"] != 1.0:                   # `--zoom Z` (with --bare): the same fixed camera Z times closer to the rig's centre, so the window shows 1/Z of the width and the outer families leave the frame
         dist = dist / BARE["zoom"]
         pl.camera.position = tuple(np.asarray(mid) + dist * view)
+    # A SCENE BEYOND VTK'S DEFAULT FAR PLANE (exp41, 2026-11-20: an embryo in image pixels, about 850 units wide, framed from about 2,000 units away, drew NOTHING): the
+    # camera is placed before any mesh exists, so its clipping range stays VTK's default, 0.01 to 1000.01 world units, and nothing resets it. It is set from the framed
+    # points ONLY when the scene reaches past that far plane, or sits so far that one step of the 24-bit depth buffer there, d^2 / (0.01 x 2^24) world units with
+    # the default near plane 0.01, is a whole world unit or more (a camera 410 units away or farther: exp41's coarse-voxel embryo, framed from 700 units, came out
+    # with speckled spheres), so every run nearer than that renders exactly as before.
+    for p_, d_ in ((pl, dist), (pl2, dist2 if pl2 is not None else None)):
+        if p_ is not None and (d_ + 2.0 * R0 > 1000.0 or d_ * d_ / (0.01 * 2 ** 24) >= 1.0):
+            p_.camera.clipping_range = (max(0.01, d_ - 2.0 * R0), d_ + 2.0 * R0)
     px_per_unit = height / (2.0 * dist * math.tan(math.radians(va / 2)))
     bar = None
     if R.um > 0 and (not BARE["on"] or BARE["bar"]):
@@ -1268,7 +1463,7 @@ def render(run, out_mp4, out_png, seconds=10.0, stride=None, cam=None, cut=False
     h_vox = 0.55 * (R.v ** (1.0 / 3.0)) if kind == "mpm" else 0.0
     for j, k in enumerate(ks):
         draw_cells(pl, kind, R, k, a_top, cut, c0, R0, view, h_vox)
-        frame3d = e23._ink_frame(pl, dist, va, height, False, **_dots_ink())
+        frame3d = overlay_bonds(e23._ink_frame(pl, dist, va, height, False, **_dots_ink()), pl)
         if bar is not None:
             frame3d = e23._scale_bar(frame3d, bar, "white")
         if not by_id(R) and not BARE["on"]:
@@ -1278,7 +1473,7 @@ def render(run, out_mp4, out_png, seconds=10.0, stride=None, cam=None, cut=False
         frame[:, :width3d] = frame3d
         if pl2 is not None:
             draw_cells(pl2, kind, R, k, a_top, not SECTION_ALPHA, c0, R0, view2, h_vox, alpha_over=SECTION_ALPHA or None)
-            frame[:, width3d:2 * width3d] = e23._ink_frame(pl2, dist2, va, height, False, **_dots_ink())
+            frame[:, width3d:2 * width3d] = overlay_bonds(e23._ink_frame(pl2, dist2, va, height, False, **_dots_ink()), pl2)
         tiles = [tile_count(t, n_live.astype(float), k, R.t_unit, n_top),
                  tile_density(t, H, med, a_top, k, R.t_unit, hmax, ACT_LABEL["text"] + " (per cell)"),
                  tile_volume(t, vmean, p10, p90, k, R.t_unit, v_top, R.vol_unit)]
@@ -1296,8 +1491,16 @@ def render(run, out_mp4, out_png, seconds=10.0, stride=None, cam=None, cut=False
             tiles.append(tile_count_by_type(t, ser, k, R.t_unit, 1.1 * max(float(n.max()) for _, n in ser)))
         if pul is not None:
             tiles.append(tile_junction(t, pul[0], pul[1], pul[2], k, R.t_unit, pul[3], ylabel="force of the pull springs (per chain)"))
+        if bonds is not None or clens or bsizes:                                            # the molecule insets replace every other inset
+            tiles = []
+            if bonds is not None:
+                tiles.append(tile_bond_pairs(t, bonds, k, R.t_unit, 1.1 * max(1.0, max(float(n.max()) for _, _, n in bonds))))
+            for ser, bins, lu in clens:
+                tiles.append(tile_length_hist(ser, k, bins, lu))
+            for ser, bins, lu in bsizes:
+                tiles.append(tile_body_size(ser, k, bins, lu))
         for i_, tile in enumerate([] if NO_INSETS["on"] else tiles):
-            e23._blend(frame, tile, x_side + (SIDE_W - tile.shape[1]) // 2, 16 + i_ * (tile.shape[0] + 14))
+            e23._blend(frame, tile, x_side + (SIDE_W - tile.shape[1]) // 2, 16 + i_ * (tile.shape[0] + (14 if len(tiles) < 4 else 2)))
         if not BARE["on"]:
             frame = e23._clock(frame, f"{int(n_live[k])} cells   t = {t[k]:.0f} {R.t_unit}", "white", corner=CLOCK_CORNER)
         writer.append_data(frame[: height // 2 * 2, : W_total // 2 * 2])
@@ -1436,8 +1639,9 @@ def render_orbit(run, out_mp4, out_png, seconds=10.0, hold=2.0, fps=25, size=108
 INK_DARK = "#101418"                                    # the MPM twin's line in the pair's insets (the vertex twin's is white)
 
 
-def _scene(run, width, height, cam=None):
-    """One run read, framed and lit for a panel of width x height: everything render() sets up before its frame loop."""
+def _scene(run, width, height, cam=None, frame_pts=None):
+    """One run read, framed and lit for a panel of width x height: everything render() sets up before its frame loop. `frame_pts`: frame the panel on
+    these points (another run's) instead of this run's own, so two panels share one scale."""
     import pyvista as pv
     d, kind = resolve(run)
     spec, spec_path = read_spec(d)
@@ -1451,6 +1655,9 @@ def _scene(run, width, height, cam=None):
         allp = np.concatenate([R.positions(k)[R.occ[k]][:: max(1, int(R.occ[k].sum()) // 3000)] for k in ks])
     else:
         allp = np.concatenate([R.mesh(k)[0][:: max(1, R.tr.nV(k) // 3000)] for k in ks])
+    own = allp
+    if frame_pts is not None:
+        allp = frame_pts
     c0 = np.median(allp, axis=0)
     R0 = float(np.percentile(np.linalg.norm(allp - c0, axis=1), 99))
     pl = pv.Plotter(off_screen=True, window_size=(width, height))
@@ -1458,13 +1665,14 @@ def _scene(run, width, height, cam=None):
     _add_lights(pl, c0, R0, view, up)
     va = 30.0
     dist, mid = camera_for(pl, allp, va, (width, height), view, up)
+    allp = own
     q = lambda f, v: np.array([float(np.percentile(x, f)) if len(x) else 0.0 for x in v])
 
     def _diam(k):                                            # the vesicle's diameter: 2 x the mean distance of the live cells' centroids from their mean
         c = R.centroids(k)[R.live[k] if kind == "mpm" else R.live_mask(k)]
         return 2.0 * float(np.linalg.norm(c - c.mean(0), axis=1).mean()) if len(c) else 0.0
     diam = np.array([_diam(k) for k in ks])
-    return dict(run=run, kind=kind, R=R, spec=spec, pl=pl, dist=dist, va=va, c0=c0, R0=R0, view=view, diam=diam,
+    return dict(run=run, kind=kind, R=R, spec=spec, pl=pl, dist=dist, va=va, c0=c0, R0=R0, view=view, diam=diam, allp=allp,
                 h_vox=0.55 * (R.v ** (1.0 / 3.0)) if kind == "mpm" else 0.0, a_rows=a_rows, n_live=n_live,
                 a_med=q(50, a_rows), a_p10=q(10, a_rows), a_p90=q(90, a_rows),
                 v_mean=np.array([float(np.mean(x)) if len(x) else 0.0 for x in vol_rows]), v_p10=q(10, vol_rows), v_p90=q(90, vol_rows),
@@ -1485,32 +1693,305 @@ def tile_pair(x, series, kx, ylabel, ytop, ylog=False, size=TILE, ybot=0.0):
     ax.set_xlim(0, x); ax.set_ylim(ybot if not ylog else None, ytop)
     if ylog:
         ax.set_yscale("log")
-    ax.set_xlabel("frame (same clock)", color="white", fontsize=10)
+    ax.set_xlabel("frame", color="white", fontsize=10)
     ax.set_ylabel(ylabel, color="white", fontsize=10)
     ax.legend(loc="upper left", fontsize=9, frameon=False, labelcolor="linecolor")
     return _finish(plt, fig, ax)
 
 
-def render_pair(run_l, run_r, out_mp4, out_png, seconds=10.0, frames=60, cam=None, cut=False, w3d=720, h3d=720, until=None):
+def _compare_series(RT, RM, spec):
+    """A target RT and a model RM rolled out from its first row, cell slot by cell slot -> per row r: the rms position error of the cells live in both
+    (model against target) and staying put's (the target's row 0 against its row r, the same cells), in um when the spec declares `units.length_um`
+    (else length units); the same two for the activator (chem column 0)."""
+    if RT.rows != RM.rows:
+        raise ValueError(f"compare: the target has {RT.rows} rows and the model {RM.rows}; row r of one must be row r of the other")
+    n = min(RT.cpos.shape[1], RM.cpos.shape[1])
+    um = float(((spec or {}).get("general", {}).get("units", {}) or {}).get("length_um", 0.0) or 0.0)
+    sc, unit = (um, "um") if um > 0 else (1.0, "length units")
+    out = {k: np.zeros(RT.rows) for k in ("pos", "pos_stay", "act", "act_stay")}
+    for r in range(RT.rows):
+        m = RT.live[r, :n] & RM.live[r, :n] & RT.live[0, :n]
+        if not m.any():
+            continue
+        out["pos"][r] = sc * float(np.sqrt(((RM.cpos[r, :n][m] - RT.cpos[r, :n][m]) ** 2).sum(1).mean()))
+        out["pos_stay"][r] = sc * float(np.sqrt(((RT.cpos[0, :n][m] - RT.cpos[r, :n][m]) ** 2).sum(1).mean()))
+        if RT.chem is not None and RM.chem is not None:
+            out["act"][r] = float(np.sqrt(((RM.chem[r, :n][m] - RT.chem[r, :n][m]) ** 2).mean()))
+            out["act_stay"][r] = float(np.sqrt(((RT.chem[0, :n][m] - RT.chem[r, :n][m]) ** 2).mean()))
+    out["x"] = np.arange(RT.rows, dtype=float)
+    out["pos_top"] = max(float(out["pos"].max()), float(out["pos_stay"].max()), 1e-9)
+    out["act_top"] = max(float(out["act"].max()), float(out["act_stay"].max()), 1e-9)
+    out["unit"] = unit
+    return out
+
+
+STAY_COLOUR = "#ffd166"                                # the staying-put reference in the compare insets: amber, readable on the grey ground (a grey line was not)
+STRAIN_NAME = "Hencky strain |ln V|"                   # the per-point strain the model run carries in `pt__strain` (exp08 compare_store)
+
+
+def _strain_series(RM):
+    """The model's per-point strain (`pt__strain`, column 0) -> per row: median, 10th and 90th percentile over the live points, and its 99.5th percentile over
+    the whole run (the colour scale's top); None when the run has none."""
+    if "pt__strain" not in RM.z.files:
+        return None
+    S_ = np.asarray(RM.z["pt__strain"])[..., 0]
+    vals = [S_[r][RM.occ[r]] for r in range(RM.rows)]
+    vals = [v[np.isfinite(v)] for v in vals]                      # a point whose F is not finite has no strain: left out of the scale and the percentiles
+    q = lambda f: np.array([float(np.percentile(v, f)) if len(v) else 0.0 for v in vals])
+    # THE COLOUR SCALE'S TOP from frame 5 on: a learned start strain relaxes within a few frames (exp08 fit08: median 0.11 at frame 1, 0.012 from frame 10),
+    # and a top set by that spike leaves every later frame one dark colour; the first frames saturate instead (yellow = the top or more)
+    late = [v for v in vals[min(5, len(vals) - 1):] if len(v)] or [v for v in vals if len(v)] or [np.zeros(1)]
+    allv = np.concatenate(late)
+    return dict(S=S_, med=q(50), p10=q(10), p90=q(90), top=max(float(np.percentile(allv, 99.5)), 1e-6))
+
+
+def draw_scalar_points(pl, R, k, values, top, cmap="viridis"):
+    """Row k of an MPM run as the 4D view's dots, each POINT coloured by its own value (`values` [n points] of that row) through `cmap`, 0 .. top;
+    -> the dot radius (for the ink). The panel's camera is left as set."""
+    import pyvista as pv
+    live = R.occ[k]
+    P = R.positions(k)[live]
+    rgb = scalar_rgb(np.asarray(values)[live], top, cmap).astype(np.float64)
+    cam = pl.camera
+    pos, foc = np.asarray(cam.position, float), np.asarray(cam.focal_point, float)
+    wpp = 2.0 * float(np.linalg.norm(pos - foc)) * math.tan(math.radians(float(cam.view_angle) / 2.0)) / float(pl.window_size[1])
+    r = max(0.5 * float(R.v) ** (1.0 / 3.0), 1.8 * wpp) * float(DOTS["factor"] or 1.0)
+    cloud = pv.PolyData(np.ascontiguousarray(P, np.float32))
+    cloud["rgb"] = np.clip(rgb, 0, 255).astype(np.uint8)
+    pl.add_mesh(cloud, name="strain_dots", scalars="rgb", rgb=True, style="points", point_size=2.0 * r / wpp, render_points_as_spheres=True, lighting=False,
+                ambient=1.0, diffuse=0.0, specular=0.0, show_scalar_bar=False, reset_camera=False)
+    return r
+
+
+HIST_RANGES = {"act": (0.0, 0.6), "pos": (0.0, 20.0), "vol": (-10.0, 10.0), "curv": (0.0, 45.0)}     # the compare histograms' x ranges, fixed (Cedric, 2026-11-21, exp08):
+# activator; position error, % of the cell spacing; volume error, % of the mean cell volume; curvature, 1/mm. `--hist-range KEY=LO:HI` changes one
+HIST_PANELS = ["vol", "pos", "act", "curv"]            # the compare histograms drawn, in order (`--hist-panels`): exp41 has no activator and draws vol, pos
+TRUE_COLOUR = "#2dc653"                               # the ground truth in the compare histograms: green (green = ground truth, as in the analysis plots); the model white
+
+
+def _compare_hist(RT, RM, st_, a_top):
+    """THE BOTTOM-RIGHT 2 x 2 of the compare movie, per row r, over the cells live in the target at rows 0 and r and in the model at row r (cell slot k the
+    same cell): the activator of target and model; each cell's position error |x_model - x_target| in % of the target's mean cell spacing (the mean distance
+    of a cell centre to its nearest other centre, that row); each cell's volume error (live points x point volume, model - target) in % of the target's mean
+    cell volume, that row; each cell's curvature in both, by ONE estimator (curvature_cells' umbrella curvature over the cells it touches, touching = a
+    point of each within 1.9 point spacings, the contact rule of cell_neighbours[point_contact]), per um when the spec declares `units.length_um`. Bin edges
+    and the y tops are fixed over the whole run, so the bars move and the axes do not."""
+    from scipy.spatial import cKDTree
+    from plexus.operators.diffusion_reaction import ShapeToChemCurvatureCells
+    n = min(RT.cpos.shape[1], RM.cpos.shape[1])
+    um = float(((RT.spec or {}).get("general", {}).get("units", {}) or {}).get("length_um", 0.0) or 0.0) or 1.0
+    per = 1000.0 if um != 1.0 else 1.0                            # curvature per mm (a sphere of 62 um radius: 16 per mm), per um the ticks crowd
+
+    def curv(R, r):
+        """every cell slot's curvature at row r (NaN: not live or no touching cell), per um."""
+        live = R.occ[r]
+        P, own = R.positions(r)[live], R.pid[r][live]
+        rc = 1.9 * float(R.v) ** (1.0 / 3.0)
+        pr = cKDTree(P).query_pairs(rc, output_type="ndarray")
+        a_, b_ = own[pr[:, 0]], own[pr[:, 1]]
+        e = np.unique(np.stack([a_[a_ != b_], b_[a_ != b_]], 1), axis=0)
+        h = ShapeToChemCurvatureCells.curvature(R.cpos[r], np.concatenate([e, e[:, ::-1]], 0).T, R.live[r], None) if len(e) else None
+        return np.full(R.cpos.shape[1], np.nan) if h is None else np.asarray(h, np.float64) / um * per
+    rows = {"act_t": [], "act_m": [], "pos": [], "vol": [], "curv_t": [], "curv_m": []}
+    for r in range(RT.rows):
+        m = RT.live[r, :n] & RM.live[r, :n] & RT.live[0, :n]
+        Xt = RT.cpos[r, :n][RT.live[r, :n]]
+        sp = float(cKDTree(Xt).query(Xt, k=2)[0][:, 1].mean()) if len(Xt) > 1 else 1.0
+        vt, vm = RT.npts[r, :n][m] * float(RT.v), RM.npts[r, :n][m] * float(RM.v)
+        rows["act_t"].append(RT.chem[r, :n][m] if RT.chem is not None else np.zeros(0))
+        rows["act_m"].append(RM.chem[r, :n][m] if RM.chem is not None else np.zeros(0))
+        rows["pos"].append(100.0 * np.linalg.norm(RM.cpos[r, :n][m] - RT.cpos[r, :n][m], axis=1) / max(sp, 1e-12))
+        rows["vol"].append(100.0 * (vm - vt) / max(float(vt.mean()) if len(vt) else 1.0, 1e-12))
+        rows.setdefault("pts_mean", []).append(float(RT.npts[r, :n][m].mean()) if m.any() else 1.0)
+        rad = float(np.linalg.norm(Xt - Xt.mean(0), axis=1).mean()) if len(Xt) else 0.0      # the shell's radius: mean distance of the target's cell centres from their mean
+        rows.setdefault("shell", []).append(per / (rad * um) if rad > 0 else np.nan)
+        if "curv" in HIST_PANELS:                                     # the curvature of both runs only when its panel is drawn (two contact graphs per row)
+            ct, cm = curv(RT, r)[:n][m], curv(RM, r)[:n][m]
+            ok = np.isfinite(ct) & np.isfinite(cm)
+            rows["curv_t"].append(ct[ok]); rows["curv_m"].append(cm[ok])
+        else:
+            rows["curv_t"].append(np.zeros(0)); rows["curv_m"].append(np.zeros(0))
+    p99 = lambda key, f=np.abs: max([float(np.percentile(f(v), 99)) for v in rows[key] if len(v)] or [1.0])
+    pos_hi, vol_hi = max(p99("pos"), 1.0), max(p99("vol"), 1.0)
+    step = 100.0 / max(float(np.median(rows["pts_mean"])), 1.0)          # a cell's volume is a whole number of points: one bin = one point, centred on it
+    v_lo, v_hi = HIST_RANGES["vol"]
+    vol_edges = (np.arange(int(np.floor(v_lo / step - 0.5)), int(np.ceil(v_hi / step + 0.5)) + 1) - 0.5) * step
+    vol_edges = vol_edges[(vol_edges >= v_lo - step) & (vol_edges <= v_hi + step)]
+    cv = np.concatenate([v for k in ("curv_t", "curv_m") for v in rows[k] if len(v)] or [np.zeros(1)])
+    c_lo, c_hi = float(np.percentile(cv, 0.5)), float(np.percentile(cv, 99.5))
+    c_lo, c_hi = c_lo - 0.1 * (c_hi - c_lo), c_hi + 0.1 * (c_hi - c_lo)
+    edges = {"act": np.linspace(*HIST_RANGES["act"], 31), "pos": np.linspace(*HIST_RANGES["pos"], 31), "vol": vol_edges,
+             "curv": np.linspace(*HIST_RANGES["curv"], 31)}
+
+    def pct(v, e):
+        if not len(v):
+            return np.zeros(len(e) - 1)
+        return 100.0 * np.histogram(np.clip(v, e[0], e[-1]), bins=e)[0] / len(v)          # outside the range: counted in the end bins
+    H = {"act_t": [pct(v, edges["act"]) for v in rows["act_t"]], "act_m": [pct(v, edges["act"]) for v in rows["act_m"]],
+         "pos": [pct(v, edges["pos"]) for v in rows["pos"]], "vol": [pct(v, edges["vol"]) for v in rows["vol"]],
+         "curv_t": [pct(v, edges["curv"]) for v in rows["curv_t"]], "curv_m": [pct(v, edges["curv"]) for v in rows["curv_m"]]}
+    # THE Y TOP FROM THE SECOND HALF OF THE RUN: the first rows have almost no error yet (every cell in the first bins, 80 to 100 %), and a top set by them flattens
+    # every later histogram; an early bar past the top is drawn to it
+    h0 = max(1, len(H["act_t"]) // 2)
+    top = lambda *ks: 1.1 * max([float(h.max()) for k in ks for h in H[k][h0:]] or [1.0])
+    return dict(H=H, edges=edges, ytop={"act": top("act_t", "act_m"), "pos": top("pos"), "vol": top("vol"), "curv": top("curv_t", "curv_m")},
+                curv_unit="1/mm" if um != 1.0 else "1/length unit", shell=rows["shell"],
+                median={k: [float(np.median(v)) if len(v) else 0.0 for v in rows[k]] for k in ("pos", "vol")})
+
+
+def tile_hist(edges, series, xlabel, ylabel, ytop, size, cmap=None, xlim=None, vline=None, legend_loc="upper right"):
+    """One histogram subpanel: for each (label, colour, percents per bin, filled) a bar outline (filled: also a light fill); with `cmap`, the single
+    series' bars filled with the map's colour at each bin's middle (the strain panel, as its points are coloured)."""
+    plt, fig = _fig(size)
+    ax = fig.add_axes([0.22, 0.22, 0.73, 0.68])
+    mids = 0.5 * (edges[1:] + edges[:-1])
+    w = float(edges[1] - edges[0])
+    for lab, col, h, filled in series:
+        h = np.minimum(h, ytop)                                   # the seeded rows (no error yet) reach past the top: drawn to it
+        if cmap is not None:
+            ax.bar(mids, h, width=w, color=scalar_rgb(mids - edges[0], edges[-1] - edges[0], cmap) / 255.0, edgecolor="none", label=lab)
+        elif filled:
+            ax.bar(mids, h, width=w, color=col, alpha=0.35, edgecolor="none")
+            ax.stairs(h, edges, color=col, lw=1.6, label=lab)
+        else:
+            ax.stairs(h, edges, color=col, lw=1.6, label=lab)
+    ax.set_xlim(*(xlim or (edges[0], edges[-1]))); ax.set_ylim(0.0, ytop)
+    ax.set_xlabel(xlabel, color="white", fontsize=AXIS_FONT)
+    ax.set_ylabel(ylabel, color="white", fontsize=AXIS_FONT)
+    if vline is not None and np.isfinite(vline[0]):
+        # `vline` = (x, label): a dashed line at x, labelled, with an arrow either side of it naming the two sides (Cedric, 2026-11-21, the curvature panel:
+        # the shell's own curvature 1/R, "two arrows left and right to point concave convex")
+        x0, lab = vline[0], vline[1]
+        lo_, hi_ = ax.get_xlim()
+        span = hi_ - lo_
+        ax.axvline(x0, color="white", ls="--", lw=1.2)
+        ax.text(x0, 0.99 * ytop, f" {lab}", color="white", fontsize=AXIS_FONT - 1, va="top", ha="left")
+        ya = 0.80 * ytop
+        for d_, word in ((-1, vline[2] if len(vline) > 2 else ""), (1, vline[3] if len(vline) > 3 else "")):
+            ax.annotate("", xy=(x0 + d_ * 0.16 * span, ya), xytext=(x0 + d_ * 0.02 * span, ya), arrowprops=dict(arrowstyle="->", color="white", lw=1.2))
+            ax.text(x0 + d_ * 0.16 * span, ya + 0.04 * ytop, word, color="white", fontsize=AXIS_FONT - 1, va="bottom", ha="center")      # above its arrow's tip
+    if len(series) > 1:
+        ax.legend(loc=legend_loc, fontsize=AXIS_FONT - 1, frameon=False, labelcolor="linecolor")
+    return _finish(plt, fig, ax)
+
+
+def compare_numbers(run_t, run_m, at=(100, 200, 400, 1000), step=1, stable_pct=50.0):
+    """THE NUMBERS OF A TARGET-AND-MODEL PAIR (the stored runs of exp08's compare_store: row r of one is row r of the other, `step` frames apart, cell slot k the
+    same cell) at the rollout frames `at` (frames after the first row), over the cells live in both: the panels' four quantities as ONE number each -- the median
+    position error (% of the target's mean cell spacing), the median volume error and the median of its magnitude (% of the target's mean cell volume, from the
+    point counts), the activator's rms error, the curvature's rms error (1/mm; one estimator on both runs) -- and the model's points with a non-finite F.
+    `stable_until`: the last rollout frame before the median position error first passes `stable_pct` % of the cell spacing or a point's F is not finite (the
+    last frame of the run when neither happens). -> {"at": {frame: {...}}, "stable_until": frame, "frames": the run's length}."""
+    from scipy.spatial import cKDTree
+    from plexus.operators.curvature_ops import contact_edges, umbrella_curvature
+    import torch
+    S = []
+    for run in (run_t, run_m):
+        d, _ = resolve(run)
+        S.append(MPMRun(d, read_spec(d)[0]))
+    RT, RM = S
+    n = min(RT.cpos.shape[1], RM.cpos.shape[1])
+    um = float(((RT.spec or {}).get("general", {}).get("units", {}) or {}).get("length_um", 0.0) or 0.0) or 1.0
+    strain = np.asarray(RM.z["pt__strain"])[..., 0] if "pt__strain" in RM.z.files else None
+
+    def row(r, full):
+        m = RT.live[r, :n] & RM.live[r, :n] & RT.live[0, :n]
+        Xt = RT.cpos[r, :n][RT.live[r, :n]]
+        sp = float(cKDTree(Xt).query(Xt, k=2)[0][:, 1].mean()) if len(Xt) > 1 else 1.0
+        pos = 100.0 * np.linalg.norm(RM.cpos[r, :n][m] - RT.cpos[r, :n][m], axis=1) / sp
+        bad = int((~np.isfinite(strain[r][RM.occ[r]])).sum()) if strain is not None else 0
+        stay = 100.0 * np.linalg.norm(RT.cpos[0, :n][m] - RT.cpos[r, :n][m], axis=1) / sp      # staying put: the target's own first row against its row r
+        out = {"cells": int(m.sum()), "pos_pct": float(np.median(pos)) if len(pos) else float("nan"), "bad_F": bad,
+               "stay_pct": float(np.median(stay)) if len(stay) else float("nan")}
+        if not full:
+            return out
+        vt, vm = RT.npts[r, :n][m] * float(RT.v), RM.npts[r, :n][m] * float(RM.v)
+        vol = 100.0 * (vm - vt) / max(float(vt.mean()), 1e-12)
+        out.update(vol_pct=float(np.median(vol)), vol_abs_pct=float(np.median(np.abs(vol))))
+        if RT.chem is not None and RM.chem is not None:
+            out["act_rms"] = float(np.sqrt(((RM.chem[r, :n][m] - RT.chem[r, :n][m]) ** 2).mean()))
+        cs = []
+        for R in (RT, RM):
+            live = R.occ[r]
+            e = contact_edges(R.positions(r)[live], R.pid[r][live], 1.9 * float(R.v) ** (1.0 / 3.0))
+            cs.append(umbrella_curvature(torch.as_tensor(R.cpos[r]), e, R.live[r]).numpy()[:n][m] / um * 1000.0)
+        out["curv_rms_per_mm"] = float(np.sqrt(((cs[1] - cs[0]) ** 2).mean()))
+        return out
+    res = {"at": {}, "frames": int((RT.rows - 1) * step), "step": int(step)}
+    stable = None
+    for r in range(RT.rows):
+        q = row(r, False)
+        if stable is None and (not np.isfinite(q["pos_pct"]) or q["pos_pct"] > stable_pct or q["bad_F"] > 0):
+            stable = max(0, (r - 1) * int(step))
+    res["stable_until"] = int((RT.rows - 1) * step) if stable is None else int(stable)
+    res["stable_to_the_end"] = stable is None
+    for f in at:                                                   # the stored row nearest to the frame asked for (rows are `step` frames apart)
+        r = int(round(f / float(step)))
+        if r < RT.rows:
+            res["at"][int(f)] = dict(row(r, True), frame=int(r * step))
+    return res
+
+
+def _hist_quadrant(frame, hd, k, w3d, h3d):
+    """The bottom-right quadrant of the compare movie at row k: activator (true against inferred), position error (% of the cell spacing), volume error
+    (% of the mean cell volume), the curvature (true against inferred); one subpanel each, 2 x 2 (Cedric, 2026-11-21: "compare activity with histograms true vs
+    inferred, position error ... in percent vs mean cell-cell distance, volume error ... in percent vs mean cell volume", then "instead of strain comparison
+    subplot show comparison of curvature")."""
+    import exp23_studio as e23
+    E, H, Y = hd["edges"], hd["H"], hd["ytop"]
+    wide = len(HIST_PANELS) <= 2                                      # one or two panels: the full width each, one above the other
+    T = (w3d, h3d // max(len(HIST_PANELS), 1)) if wide else (w3d // 2, h3d // 2)
+    # order (Cedric, 2026-11-21: "swap top left and bottom left sub panels"): top the two errors (volume, position), bottom the two true-against-inferred
+    make = {"vol": lambda: tile_hist(E["vol"], [("model", "white", H["vol"][k], True)], "volume error (% of mean volume)", "cells (%)", Y["vol"], T, xlim=HIST_RANGES["vol"]),
+            "pos": lambda: tile_hist(E["pos"], [("model", "white", H["pos"][k], True)], "position error (% of cell spacing)", "cells (%)", Y["pos"], T),
+            "act": lambda: tile_hist(E["act"], [("true", TRUE_COLOUR, H["act_t"][k], True), ("inferred", "white", H["act_m"][k], False)], "activator", "cells (%)", Y["act"], T),
+            "curv": lambda: tile_hist(E["curv"], [("true", TRUE_COLOUR, H["curv_t"][k], True), ("inferred", "white", H["curv_m"][k], False)], f"curvature ({hd['curv_unit']})",
+                                      "cells (%)", Y["curv"], T, vline=(hd["shell"][k], "shell 1/R", "concave", "convex"), legend_loc="center right")}
+    for i_, key in enumerate(HIST_PANELS):
+        tile = make[key]()
+        if wide:
+            e23._blend(frame, tile, w3d, h3d + i_ * T[1])
+        else:
+            e23._blend(frame, tile, w3d + (i_ % 2) * T[0], h3d + (i_ // 2) * T[1])
+    return frame
+
+
+def render_pair(run_l, run_r, out_mp4, out_png, seconds=10.0, frames=60, cam=None, cut=False, w3d=720, h3d=720, until=None, names=None, compare=False,
+                frame0=None, frame_step=1, same_frame=False):
     """TWO runs in one movie, the vertex twin on the left and the MPM twin on the right, drawn at the SAME FRACTION of their runs (the twins
     share one clock: both run n_frames of their spec), white-to-red on ONE activator scale (the larger of the two runs' 99.5th percentiles),
     each tissue framed to its own panel. Under them three insets with both runs on the same axes, every range from the two whole runs:
     cells / cells at the start, the activator (median, 10th-90th percentile), the cell volume / mean cell volume at the start.
 
     `until` (frames): draw frames 0 .. until of BOTH runs on one shared clock, a run longer than `until` is cut there (a 100-frame MPM arm
-    against the first 100 frames of a 300-frame vertex run), in place of the same fraction of each whole run."""
+    against the first 100 frames of a 300-frame vertex run), in place of the same fraction of each whole run.
+
+    `names`: the two panels' labels (default: vertex twin / MPM twin by kind). `compare` (exp08, Cedric 2026-11-21: "two panel left gt trajectory, right model
+    with panels for geometry comparison and another for activity comparison"): the LEFT run is a target and the RIGHT a model rolled out from the target's
+    first row, cell slot k the same cell in both, row r of one the same time as row r of the other (equal rows asserted). Both panels are framed on the
+    target's points (one scale), and the insets are two: GEOMETRY, the cells' position error, model against target (rms over the cells live in both, um),
+    with staying put's error (the target's own first row against its row r) as the reference; ACTIVITY, the same for the activator."""
     import imageio.v2 as iio
     import exp23_studio as e23
     from PIL import Image, ImageDraw, ImageFont
     import matplotlib
     e23._LOOK.clear(); e23._LOOK.update(e23.LOOK["ink"])
     e23._LOOK["text"] = "white"; e23._LOOK["border"] = (255, 255, 255)
-    S = [_scene(run_l, w3d, h3d, cam), _scene(run_r, w3d, h3d, cam)]
+    S = [_scene(run_l, w3d, h3d, cam)]
+    S.append(_scene(run_r, w3d, h3d, cam, frame_pts=S[0]["allp"] if (compare or same_frame) else None))      # `same_frame`: the right run in the LEFT run's framing (one zoom)
     a_top = max(top_of_scale(s["a_rows"]) for s in S)
     no_chem = a_top <= 1e-9
     a_top = 1.0 if no_chem else a_top
     nF = max(s["n_frames"] for s in S)
-    names = ["vertex twin" if s["kind"] == "vertex" else "MPM twin" for s in S]
+    names = list(names) if names else ["vertex twin" if s["kind"] == "vertex" else "MPM twin" for s in S]
+    st_, S3 = None, None
+    if compare:
+        frames = min(int(frames), int(S[0]["R"].rows))           # every stored row once (the runs are already strided: every 8th frame of the target)
+        cmp_ = _compare_series(S[0]["R"], S[1]["R"], S[0]["spec"])
+        st_ = _strain_series(S[1]["R"])
+        if st_ is not None:                                       # 2 x 2: the model's points coloured by their strain, bottom left, framed as the two above
+            S3 = _scene(run_r, w3d, h3d, cam, frame_pts=S[0]["allp"])
+            hd = _compare_hist(S[0]["R"], S[1]["R"], st_, a_top)     # bottom right: four histograms per row (Cedric, 2026-11-21)
     cols = ["white", INK_DARK]
     xs = [np.linspace(0, s["n_frames"], s["R"].rows) for s in S]
     n_ratio = [s["n_live"] / max(float(s["n_live"][0]), 1.0) for s in S]
@@ -1523,6 +2004,8 @@ def render_pair(run_l, run_r, out_mp4, out_png, seconds=10.0, frames=60, cam=Non
     a_top_axis = 1.05 * max(float(s["a_p90"].max()) for s in S) if not no_chem else 1.0
     font = ImageFont.truetype(os.path.join(matplotlib.get_data_path(), "fonts", "ttf", "DejaVuSans.ttf"), 22)
     W, H = 2 * w3d, h3d + TILE[1] + 10
+    if S3 is not None:
+        H = 2 * h3d
     fps = max(1, round(frames / seconds))
     writer = iio.get_writer(out_mp4, fps=fps, quality=8, macro_block_size=16)
     frame = None
@@ -1533,7 +2016,7 @@ def render_pair(run_l, run_r, out_mp4, out_png, seconds=10.0, frames=60, cam=Non
         panels = []
         for s, k in zip(S, ks):
             draw_cells(s["pl"], s["kind"], s["R"], k, a_top, cut, s["c0"], s["R0"], s["view"], s["h_vox"])
-            panels.append(e23._ink_frame(s["pl"], s["dist"], s["va"], h3d, False))
+            panels.append(e23._ink_frame(s["pl"], s["dist"], s["va"], h3d, False, **_dots_ink()))
         frame = np.empty((H, W, 3), np.uint8)
         frame[:] = np.array([int(GROUND[i:i + 2], 16) for i in (1, 3, 5)], np.uint8)
         for i_, (img, s, k) in enumerate(zip(panels, S, ks)):
@@ -1542,8 +2025,41 @@ def render_pair(run_l, run_r, out_mp4, out_png, seconds=10.0, frames=60, cam=Non
         for i_, (s, k) in enumerate(zip(S, ks)):
             dr.text((i_ * w3d + 18, 14), f"{names[i_]}: {int(s['n_live'][k])} cells", fill=(255, 255, 255), font=font)
         frame = np.array(im)
-        frame = legend(frame, a_top, "activator a per cell, one scale for both" + (" (none in these runs)" if no_chem else ""), x0=18, y0=h3d - 78)
+        if not CELL_COLOURS["on"]:                                # every cell its own colour: there is no activator scale to show
+            frame = legend(frame, a_top, "activator a per cell, one scale for both" + (" (none in these runs)" if no_chem else ""), x0=18, y0=h3d - 78)
         kx = f * (span if span else nF)
+        if compare and S3 is not None:
+            # BOTTOM LEFT: the model's points, each coloured by its strain; BOTTOM RIGHT: the three insets stacked (geometry, activity, strain)
+            r_ = draw_scalar_points(S3["pl"], S3["R"], ks[1], st_["S"][ks[1]], st_["top"])
+            g0 = tuple(float(int(GROUND[i:i + 2], 16)) for i in (1, 3, 5))
+            frame[h3d:2 * h3d, :w3d] = e23._ink_frame(S3["pl"], S3["dist"], S3["va"], h3d, False, dot_r=float(r_), colour_origin=g0)
+            im = Image.fromarray(frame); dr = ImageDraw.Draw(im)
+            dr.text((18, h3d + 14), f"{names[1]}: strain of each point", fill=(255, 255, 255), font=font)
+            frame = np.array(im)
+            frame = legend(frame, st_["top"], f"{STRAIN_NAME} per point", x0=18, y0=2 * h3d - 78, cmap="viridis")
+            frame = _hist_quadrant(frame, hd, ks[1], w3d, h3d)
+            clk = f"frame {int(frame0) + ks[1] * int(frame_step)}" if frame0 is not None else f"frame {int(round(kx))} of {nF}"   # the target's own frame number
+            frame[:h3d] = e23._clock(np.ascontiguousarray(frame[:h3d]), clk, "white")
+            writer.append_data(frame[: H // 2 * 2, : W // 2 * 2])
+            if (j + 1) % 10 == 0:
+                print(f"  pair frame {j + 1}/{frames}", flush=True)
+            continue
+        if compare:
+            T2 = (w3d, TILE[1])
+            xr = cmp_["x"] * (nF / max(len(cmp_["x"]) - 1, 1))
+            tiles = [tile_pair(nF, [("model against target", "white", xr, cmp_["pos"], None, None, ks[1]),
+                                    ("staying put against target", STAY_COLOUR, xr, cmp_["pos_stay"], None, None, ks[1])], kx,
+                               f"position error ({cmp_['unit']})", 1.1 * cmp_["pos_top"], size=T2),
+                     tile_pair(nF, [("model against target", "white", xr, cmp_["act"], None, None, ks[1]),
+                                    ("staying put against target", STAY_COLOUR, xr, cmp_["act_stay"], None, None, ks[1])], kx,
+                               "activator error", 1.1 * cmp_["act_top"], size=T2)]
+            for i_, tile in enumerate(tiles):
+                e23._blend(frame, tile, i_ * T2[0], h3d + 5)
+            frame = e23._clock(frame, f"frame {int(round(kx))} of {nF}", "white")
+            writer.append_data(frame[: H // 2 * 2, : W // 2 * 2])
+            if (j + 1) % 10 == 0:
+                print(f"  pair frame {j + 1}/{frames}", flush=True)
+            continue
         tiles = [
             tile_pair(nF, [(names[i], cols[i], xs[i], n_ratio[i], None, None, ks[i]) for i in range(2)], kx, "cells / cells at start", n_top, size=T4),
             tile_pair(nF, [(names[i], cols[i], xs[i], S[i]["a_med"], S[i]["a_p10"], S[i]["a_p90"], ks[i]) for i in range(2)], kx,
@@ -1560,9 +2076,16 @@ def render_pair(run_l, run_r, out_mp4, out_png, seconds=10.0, frames=60, cam=Non
             print(f"  pair frame {j + 1}/{frames}", flush=True)
     writer.close()
     iio.imwrite(out_png, frame)
-    for s in S:
+    for s in S + ([S3] if S3 is not None else []):
         s["pl"].close()
-    return dict(kind="pair", names=names, runs=[run_l, run_r], rows=[s["R"].rows for s in S], drawn=frames, a_top=a_top,
+    extra = {}
+    if compare:                                                   # the two insets' end values, for the step's why text
+        extra = {k: round(float(cmp_[k][-1]), 5) for k in ("pos", "pos_stay", "act", "act_stay")}
+        extra["unit"] = cmp_["unit"]
+        if st_ is not None:
+            extra["strain_median_first_last"] = [round(float(st_["med"][0]), 4), round(float(st_["med"][-1]), 4)]
+            extra["strain_p90_last"] = round(float(st_["p90"][-1]), 4)
+    return dict(kind="pair", names=names, runs=[run_l, run_r], rows=[s["R"].rows for s in S], drawn=frames, a_top=a_top, compare=extra,
                 cells_first=[int(s["n_live"][0]) for s in S], cells_last=[int(s["n_live"][-1]) for s in S], n_frames=nF,
                 diam_first=[round(float(s["diam"][0]), 3) for s in S], diam_last=[round(float(s["diam"][-1]), 3) for s in S])
 
@@ -1621,6 +2144,14 @@ def main():
     ap.add_argument("--replace", type=int, default=None, help="archive INTO this existing step (its movie, still and why-file are overwritten, no new step is made)")
     ap.add_argument("--section-alpha", nargs="*", default=[], metavar="TYPE=OPACITY", help="with --section: the second panel is the whole tissue again, with these cell types at these opacities (outer=0.4), instead of the cross section")
     ap.add_argument("--section", action="store_true", help="two 3-D panels: the whole tissue and the same frame cut through the middle (the cells on the camera's side hidden)")
+    ap.add_argument("--pair-frames", type=int, default=None, help="with --vs: the frames drawn (default: --max-frames below 120, else 60), spread over the whole run")
+    ap.add_argument("--names", nargs=2, default=None, metavar=("LEFT", "RIGHT"), help="with --vs: the two panels' labels")
+    ap.add_argument("--frame0", type=int, default=None, help="with --compare: the target's frame number of the runs' first row; the clock shows the target's own frame numbers")
+    ap.add_argument("--frame-step", type=int, default=1, help="with --frame0: frames between two stored rows")
+    ap.add_argument("--hist-panels", nargs="*", default=None, choices=["vol", "pos", "act", "curv"], help="with --compare: the histograms drawn (default all four)")
+    ap.add_argument("--hist-range", nargs="*", default=[], metavar="KEY=LO:HI", help="with --compare: a histogram's fixed x range (act, pos, vol, curv), over HIST_RANGES")
+    ap.add_argument("--compare", action="store_true", help="with --vs: RUN is a target and --vs a model rolled out from its first row (same cell slots, same rows): one framing, and two insets, the geometry (cell position error) and the activity (activator error), each against staying put")
+    ap.add_argument("--same-framing", action="store_true", help="with --vs: the right run drawn in the left run's framing, one zoom for both (a model beside its target)")
     ap.add_argument("--vs", default=None, help="a SECOND run: one movie with RUN on the left and --vs on the right, drawn at the same fraction of their runs, one colour scale, shared insets")
     ap.add_argument("--frame-stride", type=int, default=None, help="frames between two stored rows of a PARTIAL trajectory.npz (a run still going): the time axis is row x this, not the run's n_frames stretched over the rows present")
     ap.add_argument("--until-frame", type=int, default=None, help="draw frames 0 to this frame only (a single run: the run is cut there, its insets end there too); with --vs: of BOTH runs on one shared clock (the longer run is cut there), not the same fraction of each whole run")
@@ -1637,6 +2168,12 @@ def main():
     ap.add_argument("--cell-cut", action="store_true", help="with --cut: the section cell by cell, a cell on the camera's side of the plane through the centre left out whole, the others whole (no clipping)")
     ap.add_argument("--zoom", type=float, default=1.0, help="with --bare: the camera Z times closer to the centre of the framed points (1 = all of them in the window)")
     ap.add_argument("--dots-nucleus", action="store_true", help="with --dots: the points of a cell's nucleus (the spec's plotting.contour_bodies.nucleus block) in its nucleus_color")
+    ap.add_argument("--section-whole", action="store_true", help="with --dots and --section-slab: a body kept or left out whole by its centre's distance to the plane, none cut")
+    ap.add_argument("--bond-pairs", nargs="*", default=[], metavar="A-B", help="an inset: the held bonds (junction rho > 0.5) of each pair of cell types against time (replaces the other insets)")
+    ap.add_argument("--chain-length", nargs="*", default=[], metavar="TYPE[+TYPE]", help="one inset per group: the distribution of the end-to-end length of those types' chains, now over frame 0 (A+B: two types in one inset; replaces the other insets)")
+    ap.add_argument("--body-size", nargs="*", default=[], metavar="TYPE[+TYPE]", help="one inset per group: the distribution of the bodies' size (radius of gyration of their points), now over frame 0 (replaces the other insets)")
+    ap.add_argument("--mark-torn", type=float, default=None, metavar="F", help="with --dots: a body whose size has grown past F x its frame-0 size drawn white")
+    ap.add_argument("--bond-lines", action="store_true", help="with --dots: every held bond (junction rho > 0.5) a thin white line between the two bodies' centres")
     ap.add_argument("--no-insets", action="store_true", help="no plot curves: the frame is the 3-D panel(s) and the clock")
     ap.add_argument("--mark-colours", nargs="*", default=[], metavar="TYPE=HEX", help="with --dots: the cells of these types in this colour, every other cell by its activity")
     ap.add_argument("--act-cmap", default=None, help="colour the activator through this matplotlib map (viridis: blue = not active, yellow = active) instead of white to red")
@@ -1680,8 +2217,14 @@ def main():
     if a.vs:
         tmp_mp4, tmp_png = f"{a.out_dir}/{tag}__vs__{a.vs.strip('/').replace('/', '__')}_exp29.mp4", f"{a.out_dir}/{tag}__vs__{a.vs.strip('/').replace('/', '__')}_exp29.png"
         t0 = time.time()
-        info = render_pair(a.run, a.vs, tmp_mp4, tmp_png, seconds=a.seconds, frames=a.max_frames if a.max_frames < 120 else 60,
-                           cam=None if not a.cam else tuple(float(v) for v in a.cam.split(",")), cut=a.cut, until=a.until_frame)
+        HIST_RANGES.update({kv.split("=")[0]: tuple(float(x) for x in kv.split("=")[1].split(":")) for kv in a.hist_range})
+        if a.hist_panels:
+            HIST_PANELS[:] = a.hist_panels
+        CELL_COLOURS["on"], CELL_COLOURS["mode"] = bool(a.cell_colours), a.cell_colours      # `--cell-colours`: every cell its own colour in both panels (a run with no activator)
+        DOTS["factor"] = a.dots; WHITE_PLOT["on"] = bool(a.white_plot)          # the two panels drawn as the single-run movies are (the 4D view's dots)
+        info = render_pair(a.run, a.vs, tmp_mp4, tmp_png, seconds=a.seconds, frames=a.pair_frames or (a.max_frames if (a.max_frames < 120 or a.compare) else 60),
+                           frame0=a.frame0, frame_step=a.frame_step,
+                           cam=None if not a.cam else tuple(float(v) for v in a.cam.split(",")), cut=a.cut, until=a.until_frame, names=a.names, compare=a.compare, same_frame=a.same_framing)
         info["wall_s"] = round(time.time() - t0)
         print("PAIR", info)
         if a.no_archive:
@@ -1699,6 +2242,13 @@ def main():
             f.write(f"cells  left {info['cells_first'][0]} -> {info['cells_last'][0]}, right {info['cells_first'][1]} -> {info['cells_last'][1]}\n")
             f.write(f"diam   vesicle diameter (2 x mean centroid distance from their mean), first -> last row: left {info['diam_first'][0]} -> {info['diam_last'][0]} "
                     f"(x{info['diam_last'][0] / max(info['diam_first'][0], 1e-9):.3f}), right {info['diam_first'][1]} -> {info['diam_last'][1]} (x{info['diam_last'][1] / max(info['diam_first'][1], 1e-9):.3f})\n")
+            if info.get("compare"):
+                c = info["compare"]
+                f.write(f"compare  at the last row: cell position error, model against target {c['pos']} {c['unit']} rms (staying put {c['pos_stay']}); "
+                        f"activator error {c['act']} rms (staying put {c['act_stay']})\n")
+                if c.get("strain_median_first_last"):
+                    f.write(f"strain   {STRAIN_NAME} of the model's points: median {c['strain_median_first_last'][0]} at the first row, {c['strain_median_first_last'][1]} "
+                            f"at the last, 90th percentile {c['strain_p90_last']} at the last\n")
             f.write(f"why    {a.why}\n")
         gd.note(f"  exp29_studio {i:04d}  PAIR {a.run} | {a.vs}  -- {'REDRAWN IN PLACE: ' if a.replace else ''}{a.why}")
         print({"index": i, "wall_s": info["wall_s"]})
@@ -1707,7 +2257,11 @@ def main():
     CHEM_RGB["cols"] = a.chem_rgb
     POINT_VOLUME["v"] = a.point_volume; ACT_CMAP["name"] = a.act_cmap
     MARK_COLOURS.update({kv.split("=")[0]: kv.split("=")[1] for kv in a.mark_colours})
-    SECTION_SLAB["h"] = a.section_slab; NO_INSETS["on"] = bool(a.no_insets)
+    SECTION_SLAB["h"] = a.section_slab; NO_INSETS["on"] = bool(a.no_insets); SECTION_WHOLE["on"] = bool(a.section_whole)
+    BOND_PAIRS[:] = list(a.bond_pairs); CHAIN_LENGTH["groups"] = list(a.chain_length); BOND_LINES["on"] = bool(a.bond_lines)
+    BODY_SIZE["groups"], BODY_SIZE["torn"] = list(a.body_size), a.mark_torn
+    if len(a.bond_pairs and [1] or []) + len(a.chain_length) + len(a.body_size) >= 4:
+        TILE = (460, 240)                                     # four insets in the 1,088 px column, clear of the clock
     SECTION_VIEW["cam"] = tuple(float(v) for v in a.section_view.split(",")) if a.section_view else None
     TYPE_COLOURS.update({kv.split("=")[0]: kv.split("=")[1] for kv in a.type_colours})
     DOTS["factor"] = a.dots; DOTS["nucleus"] = bool(a.dots_nucleus); BARE["on"] = bool(a.bare); BARE["zoom"] = a.zoom; FAMILY["n"] = a.family; CELL_CUT["on"] = bool(a.cell_cut); BARE["bar"] = bool(a.bare_bar)
