@@ -2,7 +2,7 @@
 
 ![exp34_flat_vesicle](exp34_flat_vesicle.gif)
 
-PLEXUS represents biological dynamical system as a composition of graphs, states, coupling relationships, and differentiable functions. We define the system at time $t$ as:
+PLEXUS represents a biological dynamical system as a composition of graphs, states, coupling relationships, and differentiable functions. We define the system at time $t$ as:
 
 $$
 \mathcal{D}(t) = (\mathcal{F}, \mathbf{X}(t), \mathcal{G}(t), C(t))
