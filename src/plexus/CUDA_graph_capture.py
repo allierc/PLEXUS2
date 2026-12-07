@@ -266,7 +266,8 @@ def run_substep_block(H, sim: Spec, step: dict, inst: list, tick: int, device, l
         _gr = None
 
     # ---- 2e. SUBSTEPS: run the block `count` times, each from the baseline, by graph replay or eagerly
-    for _s in range(count):
+    def _substep(_s):
+        H.sub_dt = float(step["substep_dt"])     # set again here: a checkpoint's recomputation runs this after the block has ended (H.sub_dt back to None)
         # the occurrence counter resets every SUBSTEP: the i-th mention takes the i-th
         # instance, and without this a block naming `mpm_scatter` once per particle set
         # scattered every set at every occurrence after substep 0
@@ -292,4 +293,14 @@ def run_substep_block(H, sim: Spec, step: dict, inst: list, tick: int, device, l
         else:
             for op_name in step["steps"]:
                 run_scheduled(op_name, tick)
+
+    # `H._wrap_substep(H, tick, s, substep)` (set by a trainer, absent otherwise): run in place of substep `s`; `substep(s)` may be called
+    # AGAIN for the same substep -- a gradient checkpoint recomputes it during the backward pass (`plexus.trainer_recurrent`)
+    _wrap = getattr(H, "_wrap_substep", None)
+    H.sub_count = count              # the block's substeps per frame, for a wrapper that groups them
+    for _s in range(count):
+        if _wrap is None:
+            _substep(_s)
+        else:
+            _wrap(H, tick, _s, _substep)
     H.sub_dt = None

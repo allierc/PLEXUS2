@@ -189,6 +189,8 @@ class CellContactWarpPP(CellContactVolumeInterfaceSparse):
                'F_i, x_i': 'the force on material point i and its position'}
     REFERENCE = "Plexus exp09 (this work, 2026-11-17)."
 
+    REFINES = False                     # its own Warp kernels, on the kernel's own lattice
+
     def __init__(self, params, device="cpu"):
         super().__init__(params, device)
         self.block = int(params.get("block", 8))

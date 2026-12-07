@@ -1298,6 +1298,15 @@ def png_bytes(path: str, look: str | None = None, title: str = "", width_in: flo
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
     raw = yaml.safe_load(open(path))
+    S = _summary()
+    if S.is_model_to_model(raw) or S.is_training(raw):
+        # A TRAINING SPEC (exp08's training movies, 2026-11-22): the entities of its target run's spec (config/<B.run>.yaml) when there is one, else
+        # those of the model it trains. Model A seeded from a stored run has no enclosing set (100 cells at the top, no vesicle), and a top set of
+        # more than UNFOLD_MAX elements is drawn as nothing; the target's spec declares the same cells and points under its vesicle
+        b_run = (raw.get("B") or {}).get("run") if S.is_model_to_model(raw) else None
+        b_spec = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", f"{b_run}.yaml") if b_run else None
+        path = b_spec if b_spec and os.path.exists(b_spec) else S._model_path(path, S.from_model_to_model(raw) if S.is_model_to_model(raw) else raw)
+        raw = yaml.safe_load(open(path))
     h = hierarchy(raw)
     if len(h["levels"]) < 2:
         return species_png(raw, dpi)                             # nothing nested: the species side by side, or None

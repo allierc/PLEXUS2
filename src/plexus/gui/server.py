@@ -234,6 +234,11 @@ def g_watch_insights(h, q):
     return h._send_json(watch.g_watch_insights(h, q))
 
 
+def g_watch_training(h, q):
+    from plexus.gui import watch
+    return h._send_json(watch.g_watch_training(h, q))
+
+
 def g_watch_meq(h, q):
     from plexus.gui import watch
     p = watch.watch_meq(q)
@@ -250,6 +255,13 @@ def g_watch_icon(h, q):
     from plexus.gui import watch
     p = watch.watch_icon(q)
     return h._send_file(p, "image/png") if p else h.send_error(404)
+
+
+def g_watch_font(h, q):
+    """The page's own font file (`w=b` bold, else regular): the face the movies' labels are drawn in (plexus.gui.watch.ui_font)."""
+    from plexus.gui import watch
+    p = watch.ui_font(bold=(q.get("w", [""])[0] == "b"))
+    return h._send_file(p, "font/ttf") if p else h.send_error(404)
 
 
 def g_watch_eq(h, q):
@@ -1347,7 +1359,7 @@ GET_ROUTES = {
     "/api/watch/live": g_watch_live, "/api/watch/liveimg": g_watch_liveimg,
     "/api/watch/liverender": g_watch_liverender, "/api/watch/liverenderimg": g_watch_liverenderimg,
     "/api/watch/open3d": g_watch_open3d, "/api/watch/plexus": g_watch_plexus,
-    "/api/watch/icon": g_watch_icon, "/api/watch/eq": g_watch_eq, "/api/watch/records": g_watch_records,
+    "/api/watch/icon": g_watch_icon, "/api/watch/font": g_watch_font, "/api/watch/eq": g_watch_eq, "/api/watch/records": g_watch_records,
     "/api/watch/math": g_watch_math, "/api/watch/meq": g_watch_meq, "/api/watch/tex": g_watch_tex,
     "/api/watch/hierarchy": g_watch_hierarchy, "/api/watch/drive": g_watch_drive,
     "/api/watch/insights": g_watch_insights,

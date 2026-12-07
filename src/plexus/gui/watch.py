@@ -296,9 +296,19 @@ def spec_summary(path: str, q_index: int = 0, rec: str = "", why_path: str | Non
     return text, not ready
 
 
+def ui_font(bold=False):
+    """ONE FACE FOR THE PAGE AND FOR THE LABELS DRAWN INTO THE MOVIES (Cedric, 2026-11-23: the movies' "target", "model", "frame" in "the same
+    font as Plexus top left"): Ubuntu, from the conda environment's fonts folder beside the repository (on the shared disk, so a cluster job
+    reads the same file); None when it is not there (the page then falls back to the browser's sans-serif, a tool to DejaVu)."""
+    p = os.path.join(os.path.dirname(REPO), ".conda_envs", "neural-graph-linux", "fonts", "Ubuntu-B.ttf" if bold else "Ubuntu-R.ttf")
+    return p if os.path.exists(p) else None
+
+
 PAGE = """<!doctype html><html><head><meta charset=utf-8><title>Plexus — watching</title>
 <style>
- body{background:#0b0d10;color:#ccd3da;font:13px/1.6 -apple-system,Segoe UI,Roboto,sans-serif;margin:0;padding:14px 18px}
+ @font-face{font-family:PlexusUI;font-weight:400;src:url(/api/watch/font?w=r) format("truetype")}
+ @font-face{font-family:PlexusUI;font-weight:700;src:url(/api/watch/font?w=b) format("truetype")}
+ body{background:#0b0d10;color:#ccd3da;font:13px/1.6 PlexusUI,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;padding:14px 18px}
  h1{font-size:15px;font-weight:600;margin:0 0 2px;color:#e6edf3}
  .sub{color:#7d8894;font-size:12px;margin-bottom:10px}
  .wrap{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
@@ -323,7 +333,7 @@ PAGE = """<!doctype html><html><head><meta charset=utf-8><title>Plexus — watch
     because a summary is a small document and a `pre` can only be a block of text. */
  .ps-pane{background:#0f1319;border:1px solid #222a33;border-radius:5px;padding:12px 14px;
           max-height:74vh;overflow:auto;flex:1;min-width:300px;font-size:12.5px;color:#ccd3da}
- .ps-h{font-size:15px;font-weight:700;color:#f2c94c;margin:14px 0 6px}
+ .ps-h{font-size:15px;font-weight:700;color:#ffeb3b;margin:14px 0 6px}
  /* THE NAMES ARE WHAT A READER SCANS FOR, so they carry the headings' size, bold and white; the
     headings above them are yellow so the two levels never read as one. */
  .ps-en{color:#ffffff;font-weight:700;font-size:13.5px}
@@ -388,10 +398,10 @@ PAGE = """<!doctype html><html><head><meta charset=utf-8><title>Plexus — watch
  /* THE MATH PANE: one equation per row, its locating word in a column to the right, then the legends. */
  .ps-mq td{padding:3px 0;vertical-align:middle}
  .ps-mi img{border:0;background:none;max-width:none;opacity:.92}
- .ps-mw{color:#f2c94c;font-weight:600;font-size:12.5px;padding-left:18px !important;white-space:nowrap}
- .ps-ex{margin:4px 0 8px 18px;padding:7px 11px;max-width:760px;background:#12171d;border-left:3px solid #f2c94c;border-radius:0 5px 5px 0;font-size:12.5px;line-height:1.5;color:#c9d1d9;white-space:normal}
+ .ps-mw{color:#ffeb3b;font-weight:600;font-size:12.5px;padding-left:18px !important;white-space:nowrap}
+ .ps-ex{margin:4px 0 8px 18px;padding:7px 11px;max-width:760px;background:#12171d;border-left:3px solid #ffeb3b;border-radius:0 5px 5px 0;font-size:12.5px;line-height:1.5;color:#c9d1d9;white-space:normal}
  .ps-ex,.ps-ex *{font-weight:400 !important}
- .ps-exh{color:#f2c94c}
+ .ps-exh{color:#ffeb3b}
  .ps-ex img.ps-tx{border:0;background:none;max-width:100%;vertical-align:middle;opacity:.95}
  .ps-ex code{background:#1b222b;padding:0 4px;border-radius:3px;font-size:11.5px}
  .ps-mrow:hover td{background:#141a21}
@@ -422,20 +432,19 @@ PAGE = """<!doctype html><html><head><meta charset=utf-8><title>Plexus — watch
  .why{background:var(--card);border-left:3px solid #ffffff;color:#ffffff}
  video,img{border:0;background:none}
  .ps-pane,pre{background:var(--bg);border:0;color:#ffffff}
- .ps-h,.ps-mw,.ps-exh{color:#ffffff}
- .ps-n,.ps-w,.ps-story{color:#ffffff}
- .ps-ex{background:var(--card);border-left:3px solid #ffffff;color:#ffffff}
+ .ps-h,.ps-mw,.ps-exh{color:#ffeb3b}      /* the headings stay YELLOW (Cedric, 2026-11-22: "I liked the use of yellow text"), a pure yellow #ffeb3b, not the gold #f2c94c (2026-11-23: "more yellow") */
+ .ps-n,.ps-w,.ps-story,.ps-rel{color:#ffffff}      /* no orange (Cedric, 2026-11-23): a relation set's name (half_edge) white like the rest */
+ .ps-ex{background:var(--card);border-left:3px solid #ffeb3b;color:#ffffff}
  .ps-ex code{background:var(--btn)}
  .ps-mrow:hover td{background:var(--card)}
- .ps-chg{color:#ffffff}
+ .ps-chg{color:#ffffff}      /* no blue text (Cedric, 2026-11-23: "blue text to white text") */
  .ps-sw{border:1px solid var(--btn)}
  button,select{background:var(--btn);color:#ffffff;border:0;border-radius:4px}
  button:hover{background:var(--btn2)}
  button.on{background:var(--on);color:var(--ink)}
  #loading{color:#ffffff}
- b{color:#ffffff}
 </style></head><body>
-<h1>Plexus &mdash; watching the session</h1>
+<h1>Plexus</h1>
 <div class=sub id=meta>&hellip;</div>
 <div class=row id=ctl style="margin-bottom:8px">
  <select id=recsel onchange="pickRec(this.value)" title="which experiment's record to watch"
@@ -468,7 +477,7 @@ PAGE = """<!doctype html><html><head><meta charset=utf-8><title>Plexus — watch
  </span>
  <span id=pos class=t style="display:none"></span>
  <span id=d3note class=t></span>
- <span id=drvnote class=t style="color:#7aa2f7"></span>
+ <span id=drvnote class=t style="color:#ffffff"></span>
 </div>
 <div class="row tabs">
  <button onclick="pane('plexus')" id=b_plexus class=on>plexus</button>
@@ -1170,7 +1179,7 @@ async function tick(){
   loading('');
   if(!down){ down = true;
    document.getElementById('meta').innerHTML =
-     '<span style="color:#e08214">server restarting &mdash; this page will reconnect by itself, '
+     '<span style="color:#ffffff">server restarting &mdash; this page will reconnect by itself, '
      + 'nothing to reopen</span>'; }
   return;                                  // keep whatever is on screen; the interval retries
  }
@@ -1197,7 +1206,7 @@ async function tick(){
       ? '   ' + (j.why || '').split(String.fromCharCode(10))[0].replace(/^step\\s+\\d+\\s+=\\s+/, '').trim() : '');
  document.getElementById('meta').innerHTML = lfOn ? lfMeta :
    j.shot ? `${j.shot_name} &nbsp;&middot;&nbsp; ${j.shot_age}s ago`
-          + (j.mp4_play ? ' &nbsp;&middot;&nbsp; showing the movie' : '') : 'no picture yet';
+          : 'no picture yet';
  const im = document.getElementById('shot');
  // THE OTHER THREE FILES OF THE STEP. The why is always in view because it is the one thing a
  // picture cannot show; the spec sits behind a tab because it is 250 lines.
@@ -1887,10 +1896,21 @@ def _saved_pane_fast(kind: str, q):
         return None
 
 
+# THE GLYPHS' ADDRESS CARRIES THEIR LOOK (2026-11-23): the icon route answers with `Cache-Control: max-age=86400`, so when the glyphs turned white the
+# browser kept the coloured ones for a day under the same address. A pane, saved or new, is served with `v=<ICON_LOOK>&` in every glyph's address.
+ICON_LOOK = "white"
+
+
+def _icon_look(r):
+    if r and r.get("text"):
+        r = dict(r, text=r["text"].replace("/api/watch/icon?kind=", f"/api/watch/icon?v={ICON_LOOK}&kind="))
+    return r
+
+
 def g_watch_plexus(h, q):
     """The whole pane is a background job, cache hit included: even reading a saved pane first imports the story module (the operator registry), which
     held the first request for 120 s on a loaded machine. Answers within 1.5 s: the pane, or `busy`."""
-    return _saved_pane_fast("plexus", q) or _pane_async(_pane_key("plexus", q), lambda: _plexus_pane(q))
+    return _icon_look(_saved_pane_fast("plexus", q) or _pane_async(_pane_key("plexus", q), lambda: _plexus_pane(q)))
 
 
 def _plexus_pane(q):
@@ -2120,6 +2140,9 @@ def watch_icon(q) -> str | None:
     the browser, because no CSS filter can turn a colour into transparency.
 
     The deck's own files are untouched: a slide still gets the black square it wants.
+
+    WHITE ONLY (Cedric, 2026-11-23: "redo the small logos with white only, no blue red green"): every stroke is drawn white, its opacity still its own
+    brightness, so the glyph reads as a white line drawing on the grey page.
     """
     kind = (q.get("kind", [""])[0] or "").strip()
     if kind not in ICON_KINDS:
@@ -2127,7 +2150,7 @@ def watch_icon(q) -> str | None:
     src = os.path.join(ICON_DIR, kind + ".png")
     if not os.path.exists(src):
         return None
-    out = os.path.join(EQ_CACHE, f"icon_{kind}.png")
+    out = os.path.join(EQ_CACHE, f"icon_{kind}_white.png")
     if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(src):
         return out
     try:
@@ -2135,6 +2158,7 @@ def watch_icon(q) -> str | None:
         from PIL import Image
         a = np.array(Image.open(src).convert("RGBA"))
         a[..., 3] = a[..., :3].max(axis=2)          # opacity = brightness: black -> nothing
+        a[..., :3] = 255                            # every stroke white, whatever its colour in the deck's file
         os.makedirs(EQ_CACHE, exist_ok=True)
         Image.fromarray(a).save(out)
         return out

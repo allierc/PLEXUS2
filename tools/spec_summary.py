@@ -742,6 +742,60 @@ def is_training(raw: dict) -> bool:
     return TRAINING_KEYS <= set(raw) or ({"spec", "task", "learnable", "training"} <= set(raw))
 
 
+def is_model_to_model(raw: dict) -> bool:
+    """A MODEL-TO-MODEL training spec (plexus.trainer_recurrent): model A trained on the stored run of model B (`A`, `B`, `training`)."""
+    return isinstance(raw, dict) and {"A", "B", "training"} <= set(raw)
+
+
+def from_model_to_model(raw: dict) -> dict:
+    """A model-to-model spec in the training form `read_training` reads (exp08's movies of a training, 2026-11-22): model A and its learnables, the task =
+    B's stored run (the reference), B's targets (what is observed) and the loss terms (each on its target, with its unit and weight), the ladder of
+    rollout lengths as the horizon curriculum and the updates in all."""
+    A, B, tr = raw["A"], raw["B"], dict(raw.get("training") or {})
+    runs = B.get("runs") or ([B["run"]] if B.get("run") else [])
+    obs = {t["name"]: f"{t.get('of', '')} {t.get('block', '')}".strip() for t in B.get("target") or [] if "name" in t}
+    loss = [dict(term=f"{lt['term']} of {lt.get('b', '')}" + (f" (unit {fmt_num(lt['unit'])})" if "unit" in lt else ""), weight=lt.get("weight", 1))
+            for lt in tr.pop("loss", []) or []]
+    if isinstance(tr.get("iters"), (list, tuple)):
+        tr["iters"] = sum(int(x) for x in tr["iters"])
+    if tr.get("horizon_steps"):
+        tr["horizon"] = list(tr["horizon_steps"])
+    learn = [dict(e, **({"with": "one value for the whole set"} if e.get("with") == "scalar" else {})) for e in A.get("learnable") or []]
+    return {"name": raw.get("name", ""), "model": A["model"], "learnable": learn,
+            "task": {"reference": {"recording": ", ".join(runs)}, "observe": obs, "loss": loss}, "training": tr}
+
+
+def is_multiscale(raw: dict) -> bool:
+    """A MULTISCALE training spec (plexus.trainer_multiscale): levels, the parameters each level owns (`own`), `training`."""
+    return isinstance(raw, dict) and {"levels", "own", "training"} <= set(raw)
+
+
+def from_multiscale(raw: dict) -> dict:
+    """A multiscale spec in the training form `read_training` reads: the lower level's model and the parameters it owns, the task = the
+    movie the loss reads and the converted run that seeds the rollouts, the loss terms, the horizon ladder and the updates in all."""
+    lo, tr, d = raw["levels"]["lower"], dict(raw.get("training") or {}), raw.get("data") or {}
+    learn = [dict(op=e["at"][0], param=e["at"][1], **{k: e[k] for k in ("lr", "bounds", "title") if k in e})
+             for e in raw.get("own") or [] if e.get("level", "lower") == "lower"]
+    loss = [dict(term=k + "".join(f", {p} {fmt_num(v)}" for p, v in (t or {}).items() if p != "weight"), weight=(t or {}).get("weight", 1))
+            for k, t in (tr.pop("loss", {}) or {}).items()]
+    if tr.get("stages"):
+        tr["horizon"] = [int(h) for h, _ in tr["stages"]]
+        tr["iters"] = sum(int(n) for _, n in tr.pop("stages"))
+    ref = {"recording": (d.get("source") or {}).get("path", "")}
+    if (d.get("look") or {}).get("run"):
+        ref["rollouts seeded from"] = d["look"]["run"]
+    if tr.get("starts"):
+        ref["start frames"] = tr.pop("starts")
+    keep = lo.get("keep")
+    return {"name": raw.get("name", ""), "model": lo["model"], "learnable": learn,
+            "task": {"reference": ref, "observe": {"kept": keep if isinstance(keep, str) else ", ".join(keep or [])}, "loss": loss}, "training": tr}
+
+
+def training_form(raw: dict) -> dict:
+    """Any training spec in the form `read_training` reads."""
+    return from_model_to_model(raw) if is_model_to_model(raw) else from_multiscale(raw) if is_multiscale(raw) else raw
+
+
 def _model_path(path: str, raw: dict) -> str:
     """The forward spec a training spec trains. A run folder keeps the exact model it trained as
     `model.yaml` beside `config.yaml` (`plexus.trainer.train` copies both), so that copy wins over
@@ -749,7 +803,7 @@ def _model_path(path: str, raw: dict) -> str:
     beside = os.path.join(os.path.dirname(os.path.abspath(path)), "model.yaml")
     if os.path.basename(path) == "config.yaml" and os.path.exists(beside):
         return beside
-    m = raw.get("model") or raw["spec"]
+    m = raw.get("model") or raw.get("spec") or (raw.get("A") or {}).get("model")      # a model-to-model spec: its model A
     return m if os.path.isabs(m) else os.path.join(ROOT, m)
 
 
@@ -777,7 +831,8 @@ def read_training(raw: dict, ops: list[dict], fields: dict | None = None) -> dic
             how = "tensor"
         else:
             what = f"the state {e['block']} of {e['of']}"
-            how = ("lattice, K " + fmt_num(e["K"]) + " nodes per axis") if rep == "lattice" else "one free value per element"
+            how = (("lattice, K " + fmt_num(e["K"]) + " nodes per axis") if rep == "lattice" else
+                   rep if rep == "one value for the whole set" else "one free value per element")
         extra = []
         if e.get("prior"):
             extra.append("prior " + ", ".join(f"{k} {fmt_num(v)}" for k, v in e["prior"].items()))
@@ -847,7 +902,7 @@ def read_training(raw: dict, ops: list[dict], fields: dict | None = None) -> dic
 def summarise(path: str) -> dict:
     """The whole summary: header, entities, fields, operators -- and, for a TRAINING spec, the model it
     trains summarised the same way, with a third part, `training`."""
-    raw = yaml.safe_load(open(path)) or {}
+    raw = training_form(yaml.safe_load(open(path)) or {})
     if is_training(raw):
         mp = _model_path(path, raw)
         s = summarise(mp)

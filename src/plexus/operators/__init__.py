@@ -121,3 +121,6 @@ from . import mpm_plasticity_ops         # noqa: F401  exp01 demo: mpm_plasticit
 from . import mpm_rigid_ops              # noqa: F401  exp01 demo: mpm_rigid_body[implementation: bounce], the rigid projectile with a floor
 from . import particlegraph_ops          # noqa: F401  exp01 demo: react_diffuse[heat | fitzhugh_nagumo | rock_paper_scissors], seed_field, spring_matrix (ParticleGraph's mesh models and springs)
 from . import spheroid_ops               # noqa: F401  exp05: cell_divide[point_adhesion], point cells that grow and divide only while they touch enough others
+from . import chromatin_ops          # noqa: F401  exp09: gene–cluster visits in a shoe box of chromatin (Wachter, Gadzekpo et al. 2026)
+from . import mt_motor_ops          # noqa: F401  exp43: space partitioning by microtubules and two opposite lipid-bound motors (Suresh, Silberzan et al. 2026)
+from . import motor_walk_ops        # noqa: F401  exp43 micro scale: motor_walk[chain_polarity|tubule_points], bond_binding[delta_g_motor_step] -- motors walking along chain microtubules by their polarity

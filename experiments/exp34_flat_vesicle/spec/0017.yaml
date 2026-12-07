@@ -1,0 +1,129 @@
+name: exp08_twin34div_01
+A:
+  model: config/tissue/exp08_twin34div_model.yaml
+  learnable:
+  - block: tension
+    of: cell
+    with: scalar
+    bounds:
+    - 0.2
+    - 2.0
+    lr: 0.003
+  - block: contact_tension
+    of: cell
+    with: scalar
+    bounds:
+    - -0.4
+    - 0.0
+    lr: 0.001
+  - block: flat
+    of: cell
+    with: scalar
+    bounds:
+    - 0.0
+    - 0.05
+    lr: 0.001
+  - block: half
+    of: cell
+    with: scalar
+    bounds:
+    - 0.3
+    - 1.0
+    lr: 0.001
+  - block: grow
+    of: cell
+    with: scalar
+    bounds:
+    - 1.0e-06
+    - 0.01
+    lr: 0.001
+  - op: initial_strain
+    param: table
+    lr: 0.01
+  - op: initial_strain
+    param: weights
+    lr: 0.001
+  start:
+  - op: seed_positions
+    param: frame
+    offset: -1
+  - op: initial_strain
+    param: frame
+    offset: -1
+  - op: cell_divide
+    param: frame
+    offset: -1
+B:
+  run: tissue/exp08_twin34div_target
+  start_frame:
+  - 1
+  - end
+  frames_per_A_frame: 1.0
+  target:
+  - name: position
+    of: cell
+    block: pos
+  - name: mass
+    of: cell
+    block: mass
+  - name: thickness
+    of: cell
+    block: thick
+training:
+  loss:
+  - term: slot_mse
+    a:
+      of: cell
+      block: pos
+    b: position
+    unit: 1.0172
+    weight: 1.0
+  - term: slot_mse
+    a:
+      of: cell
+      block: mass
+    b: mass
+    unit: 131.44
+    weight: 1.0
+  - term: slot_mse
+    a:
+      of: cell
+      block: thick
+    b: thickness
+    unit: 0.8959
+    weight: 1.0
+  loss_from: 0
+  horizon_max: 50
+  horizon_steps:
+  - 1
+  - 5
+  - 10
+  - 20
+  - 30
+  - 40
+  - 50
+  iters:
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  checkpoint: 'off'
+  scratch:
+  - mpm_grid
+  lr: 0.001
+  clip: 1.0
+  seed: 2
+  timing: true
+  log_every: 1
+  substep_block: warp
+  batch: 4
+  procs: 4
+  nonfinite: skip
+  progress: 20
+  gate:
+    at:
+    - 50
+    max_pct: 25

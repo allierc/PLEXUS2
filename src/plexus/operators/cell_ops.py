@@ -58,6 +58,16 @@ from plexus.models.state import spatial_schema
 from plexus.schema import split_ref
 
 
+def _pool2(x):
+    """The 2 x 2 adaptive average pool of the video encoders. Under `torch.use_deterministic_algorithms(True)` an even-sized map goes through
+    `avg_pool2d` instead: adaptive_avg_pool2d has no deterministic CUDA backward, and on an even map the two are bit-identical forward and backward."""
+    import torch.nn.functional as Fnn
+    h, w = x.shape[-2], x.shape[-1]
+    if torch.are_deterministic_algorithms_enabled() and h % 2 == 0 and w % 2 == 0:
+        return Fnn.avg_pool2d(x, (h // 2, w // 2))
+    return Fnn.adaptive_avg_pool2d(x, 2)
+
+
 def _bnd(raw, lo, hi):
     """A positive value inside (lo, hi), smooth in `raw`: exp(log lo + (log hi - log lo) sigmoid(raw))."""
     return torch.exp(math.log(lo) + (math.log(hi) - math.log(lo)) * torch.sigmoid(raw))

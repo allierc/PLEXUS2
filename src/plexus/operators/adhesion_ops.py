@@ -1490,16 +1490,26 @@ class CellContactVolumeInterface(CellContactVolumeEnergy):
         S_{AB}         the contact area of A and B
         \Delta x       the lattice spacing
 
+    `refine` r (default 1): the same B-spline kernel of scale dx summed on a lattice of spacing dx / r. On the kernel's own
+    lattice (r = 1) the overlap slab P > s_0 is about 0.6 node spacings thick, so a contact lying on a lattice plane is pinned
+    and a vesicle is pulled into an octahedron along the axes over hundreds of frames; at r = 2 a contact's force no longer
+    depends on where it sits between node planes (exp08 twin, 500 frames without rotation: the degree-4 part of the outer
+    radius 4.0 -> 0.94 % of its mean, at the same time per frame). r = 1 is the original arithmetic, bit for bit.
     Reference: Brodland, G. W. (2002). J. Biomech. Eng. 124:188-197 (the differential interfacial tension hypothesis); Krieg, M. et al. (2008). Nat. Cell Biol. 10:429-436 (zebrafish germ-layer sorting); Plexus exp27, the cell adhesion testbench (this work, 2026-10)."""
-    PARAM_UNITS = {'contact_surface_tension': 'energy_per_area', 'contact_edge_width': 'dimensionless'}
+    PARAM_UNITS = {'contact_surface_tension': 'energy_per_area', 'contact_edge_width': 'dimensionless', 'refine': 'count'}
     SYMBOLS = {'E': 'the total contact energy', 'E_{overlap}': 'the overlap penalty of volume_energy', 'w': '`contact_edge_width`, the interface width factor', '\\gamma_{\\tau_A\\tau_B}': '`contact_surface_tension`, the tension of a contact between types tau_A and tau_B (a symmetric matrix, in the units of cell_surface_tension)', '\\phi_A, \\phi_B': "the two cells' volume fractions", 'S_{AB}': 'the contact area of A and B', '\\Delta x': 'the lattice spacing'}
     PARAM_ROLES = dict(CellContactVolumeEnergy.PARAM_ROLES, contact_surface_tension="contact_energy_per_area_by_type_pair",
                        contact_edge_width="diffuse_boundary_width_world", contact_surface_tension_block="cell_block_of_per_cell_tensions",
                        repulsion_strength_block="cell_block_of_the_overlap_stiffness", contact_slack_block="cell_block_of_per_cell_tolerated_overlap",
-                       contact_edge_width_block="cell_block_of_per_cell_boundary_width") if hasattr(CellContactVolumeEnergy, "PARAM_ROLES") else {}
+                       contact_edge_width_block="cell_block_of_per_cell_boundary_width", refine="lattice_refinement_over_the_kernel_scale") if hasattr(CellContactVolumeEnergy, "PARAM_ROLES") else {}
+
+    REFINES = True                      # dispatch tag: this variant's forward takes `refine` > 1 (a variant with its own kernels refuses it)
 
     def __init__(self, params, device="cpu"):
-        super().__init__({k: v for k, v in params.items() if k not in ("contact_surface_tension", "contact_edge_width")}, device)
+        super().__init__({k: v for k, v in params.items() if k not in ("contact_surface_tension", "contact_edge_width", "refine")}, device)
+        self.refine = int(params.get("refine", 1))
+        if self.refine < 1 or (self.refine > 1 and not self.REFINES):
+            raise ValueError(f"pair_potential[{type(self).__name__}]: refine {self.refine}: >= 1, and only 1 for a variant with its own lattice kernels")
         ct = params.get("contact_surface_tension")
         if ct is None:
             raise ValueError("pair_potential[cell_contact_dense]: contact_surface_tension, a [T, T] matrix over the cell types, is required")
@@ -1521,6 +1531,137 @@ class CellContactVolumeInterface(CellContactVolumeEnergy):
         self.width_block = params.get("contact_edge_width_block")
         if any(abs(self.gamma[i][j] - self.gamma[j][i]) > 1e-12 for i in range(len(self.gamma)) for j in range(len(self.gamma))):
             raise ValueError("pair_potential[cell_contact_dense]: contact_surface_tension must be symmetric")
+
+    def _lattice_laplacian(self, A, per):
+        """The lattice Laplacian of the dense fields A [k, nx, ny, nz], times the lattice spacing squared: the seven-point stencil (the six face neighbours less six times the node)."""
+        L = -6.0 * A
+        for d in range(3):
+            L = L + self._shift(A, d, 1, per and d == 0) + self._shift(A, d, -1, per and d == 0)
+        return L
+
+    def _own_laplacian(self, phi_u, uk, ck, ix, iy, iz, shape, per, Nw):
+        """The same stencil of each cell's own fraction at its own keys (a neighbour node the cell does not touch holds 0): `phi_u` at the keys `uk` = cell * Nw + node, whose cell is `ck` and lattice indices `ix, iy, iz`."""
+        Ny, Nz = shape[1], shape[2]
+        Lown = -6.0 * phi_u
+        for d, (a_, n_) in enumerate(((ix, shape[0]), (iy, Ny), (iz, Nz))):
+            for sgn in (1, -1):
+                nb = a_ + sgn
+                nb = torch.remainder(nb, n_) if (d == 0 and per) else nb.clamp(0, n_ - 1)
+                if d == 0:
+                    fnb = (nb * Ny + iy) * Nz + iz
+                elif d == 1:
+                    fnb = (ix * Ny + nb) * Nz + iz
+                else:
+                    fnb = (ix * Ny + iy) * Nz + nb
+                kq = ck * Nw + fnb
+                pos = torch.searchsorted(uk, kq).clamp_(max=uk.numel() - 1)
+                Lown = Lown + torch.where(uk[pos] == kq, phi_u[pos], torch.zeros_like(phi_u))
+        return Lown
+
+    def forward(self, H, mask=None):
+        if self.refine > 1:
+            return self._forward_fine(H, mask)
+        return super().forward(H, mask)
+
+    @staticmethod
+    def _fine_kernel(u, r, hk, dt_):
+        """u [n, 3]: the points in lattice spacings -> (the lowest stencil node [n, 3], the stencil offsets [S, 3], K [n, S], grad_x K [n, S, 3]); the quadratic B-spline of
+        scale hk on the 3r nodes per axis inside its reach of 1.5 hk."""
+        dev = u.device
+        m = 3 * r
+        j0 = torch.floor(u - 1.5 * r) + 1.0
+        o1 = torch.arange(m, device=dev)
+        offs = torch.stack(torch.meshgrid(o1, o1, o1, indexing="ij"), -1).reshape(-1, 3)
+        t = (j0[:, None, :] + o1[None, :, None].to(dt_) - u[:, None, :]) / r          # [n, m, 3] node minus point, in kernel units
+        a = t.abs()
+        w = torch.where(a < 0.5, 0.75 - a * a, torch.where(a < 1.5, 0.5 * (1.5 - a) ** 2, torch.zeros_like(a)))
+        dw = torch.where(a < 0.5, -2.0 * t, torch.where(a < 1.5, -(1.5 - a) * torch.sign(t), torch.zeros_like(a))) * (-1.0 / hk)   # d w / d x_point
+        wx, wy, wz = w[:, offs[:, 0], 0], w[:, offs[:, 1], 1], w[:, offs[:, 2], 2]
+        K = wx * wy * wz / hk ** 3
+        G = torch.stack([dw[:, offs[:, 0], 0] * wy * wz, wx * dw[:, offs[:, 1], 1] * wz, wx * wy * dw[:, offs[:, 2], 2]], -1) / hk ** 3
+        return j0.long(), offs, K, G
+
+    def _forward_fine(self, H, mask=None):
+        """The contact with `refine` > 1: the same B-spline kernel of scale dx, its fractions summed on a lattice of spacing dx / refine cropped to the live points' box
+        (nodes on the world's multiples of that spacing), this variant's own tension Laplacian. Not periodic."""
+        if self.period > 0.0:
+            raise NotImplementedError(f"pair_potential[{type(self).__name__}]: refine > 1 on a periodic lattice is not done")
+        P = H.level(self.at)
+        X = P.get("pos")
+        dev, dt_ = X.device, X.dtype
+        N = X.shape[0]
+        li = torch.nonzero(P.occ > 0).squeeze(1)
+        out = torch.zeros(N, 3, device=dev, dtype=dt_)
+        if li.numel() == 0:
+            return {self.at: out}
+        C = H.level(self.cells)
+        cid = H.lift_index(self.at, self.cells).long()[li]
+        hk = float(self.dx) if self.dx is not None else float(H.field(self.grid).dx)
+        r = self.refine
+        hl = hk / r
+        j0, offs, K, G = self._fine_kernel(X[li] / hl, r, hk, dt_)
+        idx = j0[:, None, :] + offs[None]                                             # [n, S, 3] world lattice coordinates
+        lo = idx.reshape(-1, 3).amin(0) - 1
+        idx = idx - lo
+        shape = [int(v) for v in (idx.reshape(-1, 3).amax(0) + 2).tolist()]
+        Ny, Nz = shape[1], shape[2]
+        Nw = shape[0] * Ny * Nz
+        flat = (idx[..., 0] * Ny + idx[..., 1]) * Nz + idx[..., 2]
+        V = P.p_vol.to(dt_)[li] if getattr(P, "p_vol", None) is not None else torch.ones(li.numel(), device=dev, dtype=dt_)
+        dep = (K * V[:, None]).reshape(-1)
+        key = (cid[:, None] * Nw + flat).reshape(-1)
+        uk, inv = torch.unique(key, return_inverse=True)
+        phi_u = torch.zeros(uk.numel(), device=dev, dtype=dt_).index_add_(0, inv, dep)
+        node = uk % Nw
+        ck = uk // Nw
+        phi = torch.zeros(Nw, device=dev, dtype=dt_).index_add_(0, node, phi_u)
+        sq = torch.zeros(Nw, device=dev, dtype=dt_).index_add_(0, node, phi_u * phi_u)
+        Pn = 0.5 * (phi * phi - sq)
+        kk = self.k
+        if self.stiffness_block:
+            kk = C.state[:, C.state_schema[self.stiffness_block][0]][C.occ > 0.5].mean().to(dt_)
+        s0 = self.c0
+        if self.overlap_block:
+            oc = C.state[:, C.state_schema[self.overlap_block][0]].to(dt_)
+            s0 = torch.zeros(Nw, device=dev, dtype=dt_).index_add_(0, node, phi_u * oc[ck]) / phi.clamp(min=1e-12)
+        dU = kk * (Pn - s0).clamp(min=0.0)
+        q = dU[node] * (phi[node] - phi_u)                                            # dE/dphi_A(n) / h^3
+        nt = C.node_type.long().to(dev)
+        T = int(nt.max()) + 1
+        g = torch.as_tensor(self.gamma, device=dev, dtype=dt_)
+        if g.shape[0] < T:
+            raise ValueError(f"pair_potential[{type(self).__name__}]: contact_surface_tension is {tuple(g.shape)}, the cell set has {T} types")
+        g = g[:T, :T]
+        tk = nt[ck]
+        if self.ct_block:
+            gam = C.state[:, C.state_schema[self.ct_block][0]].to(dt_)
+            gk = gam[ck]
+            Phi2 = torch.zeros(2 * Nw, device=dev, dtype=dt_).index_add_(0, node, phi_u).index_add_(0, Nw + node, gk * phi_u).view(2, *shape)
+            L2 = self._lattice_laplacian(Phi2, False).reshape(2, Nw)
+            S = 0.5 * gk * L2[0][node] + 0.5 * L2[1][node]
+        else:
+            Phi = torch.zeros(T * Nw, device=dev, dtype=dt_).index_add_(0, tk * Nw + node, phi_u).view(T, *shape)
+            Lflat = self._lattice_laplacian(Phi, False).reshape(T, Nw)
+            S = torch.zeros_like(phi_u)
+            for U in range(T):
+                S = S + g[tk, U] * Lflat[U][node]
+        ix = node // (Ny * Nz)
+        iy = (node // Nz) % Ny
+        iz = node % Nz
+        Lown = self._own_laplacian(phi_u, uk, ck, ix, iy, iz, shape, False, Nw)
+        S = S - (gk if self.ct_block else g[tk, tk]) * Lown                           # h^2 x the Laplacian of the other cells' fractions
+        wid = self.width
+        if self.width_block:
+            wid = C.state[:, C.state_schema[self.width_block][0]].to(dt_)[ck]
+        e_u = hl ** 3 * q + (wid * hl) * S                                            # dE/dphi_A(n): overlap and tension
+        eu = e_u[inv].view(li.numel(), -1)
+        F = -V[:, None] * (G * eu[..., None]).sum(1)                                  # F_i = -sum_n dE/dphi_A(n) dphi_A(n)/dx_i
+        m = P.mass.to(dt_)[li] if getattr(P, "mass", None) is not None else torch.ones(li.numel(), device=dev, dtype=dt_)
+        out = out.index_copy(0, li, F / m.clamp_min(1e-30)[:, None])
+        if mask is not None:
+            out = out * mask[:, None].to(dt_)
+        H.cell_contact_max = float(Pn.max()) if Pn.numel() else 0.0
+        return {self.at: out}
 
     @staticmethod
     def _shift(A, axis, s, periodic):
@@ -2795,33 +2936,9 @@ class CellContactVolumeInterfaceSparse(CellContactVolumeInterface):
     PARAM_UNITS = {}
     SYMBOLS = {'E': 'the total contact energy', 'E_{overlap}': 'the overlap penalty: zero until two cells overlap by more than s_0 at a lattice node, then quadratic in the excess', 'P_n': "the overlap at lattice node n, the sum of the pairwise products of the cells' volume fractions there", 'k': '`repulsion_strength`, the overlap penalty\'s stiffness', 's_0': '`contact_slack`, the overlap tolerated at a node (per cell with `contact_slack_block`)', 'w': '`contact_edge_width`, the interface width factor', '\\gamma_{\\tau_A\\tau_B}': '`contact_surface_tension`, the tension of a contact between types tau_A and tau_B (a symmetric matrix, in the units of cell_surface_tension; negative = adhesion)', '\\phi_A, \\phi_B': "the two cells' volume fractions", 'S_{AB}': 'the contact area of A and B', '\\Delta x': 'the lattice spacing', '\\mathbf F_i, \\mathbf x_i': 'the force on material point i and its position; F_i / m_i is the acceleration handed to the MPM substep'}
 
-    def _lattice_laplacian(self, A, per):
-        """The lattice Laplacian of the dense fields A [k, nx, ny, nz], times the lattice spacing squared: the seven-point stencil (the six face neighbours less six times the node)."""
-        L = -6.0 * A
-        for d in range(3):
-            L = L + self._shift(A, d, 1, per and d == 0) + self._shift(A, d, -1, per and d == 0)
-        return L
-
-    def _own_laplacian(self, phi_u, uk, ck, ix, iy, iz, shape, per, Nw):
-        """The same stencil of each cell's own fraction at its own keys (a neighbour node the cell does not touch holds 0): `phi_u` at the keys `uk` = cell * Nw + node, whose cell is `ck` and lattice indices `ix, iy, iz`."""
-        Ny, Nz = shape[1], shape[2]
-        Lown = -6.0 * phi_u
-        for d, (a_, n_) in enumerate(((ix, shape[0]), (iy, Ny), (iz, Nz))):
-            for sgn in (1, -1):
-                nb = a_ + sgn
-                nb = torch.remainder(nb, n_) if (d == 0 and per) else nb.clamp(0, n_ - 1)
-                if d == 0:
-                    fnb = (nb * Ny + iy) * Nz + iz
-                elif d == 1:
-                    fnb = (ix * Ny + nb) * Nz + iz
-                else:
-                    fnb = (ix * Ny + iy) * Nz + nb
-                kq = ck * Nw + fnb
-                pos = torch.searchsorted(uk, kq).clamp_(max=uk.numel() - 1)
-                Lown = Lown + torch.where(uk[pos] == kq, phi_u[pos], torch.zeros_like(phi_u))
-        return Lown
-
     def forward(self, H, mask=None):
+        if self.refine > 1:
+            return self._forward_fine(H, mask)
         P = H.level(self.at)
         X = P.get("pos")
         dev, dt_ = X.device, X.dtype
@@ -2984,6 +3101,8 @@ class CellContactVolumeInterfaceTouched(CellContactVolumeInterfaceSparse):
         return L
 
     def forward(self, H, mask=None):
+        if self.refine > 1:
+            return self._forward_fine(H, mask)
         P = H.level(self.at)
         X = P.get("pos")
         dev, dt_ = X.device, X.dtype

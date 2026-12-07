@@ -1,0 +1,5 @@
+time   2026-12-01 14:48:55
+run    /groups/saalfeld/home/allierc/GraphData/graphs_data/tissue/kpr02_pts (mpm; ink look, every cell its own colour, by id, tools/exp29_studio.py)
+drawn  61 of 61 stored rows (one every 200 frames), A red, B yellow, Oskar blue, torn bodies (size past 2x frame 0) white, held bonds white lines
+insets held bonds Osk-A and Osk-B against time; end-to-end length of the Oskar molecules and of the A and B strands; the bodies' size by type (all now over frame 0, white)
+why    kpr02_pts REDRAWN: coloured by type (A red, B yellow, Oskar blue), a body grown past 2x its frame-0 size (radius of gyration of its points) white, held bonds thin white lines; at left the whole box from 35 degrees above, at right a 26 nm slab through the middle seen from above, every body whole; insets: held Oskar-A and Oskar-B bonds against time, end-to-end length of the Oskar molecules and of the A and B strands, the bodies' size by type (white: frame 0)

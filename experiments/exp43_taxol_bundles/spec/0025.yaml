@@ -1,0 +1,190 @@
+general:
+  name: exp43_micro_membrane_v9
+  headline: 'exp43 micro scale: paper-stiff microtubules and motors pushing at most their 6 pN stall force, 9.6 um periodic membrane plane, 1.5 s'
+  title: 'exp43 micro scale, 4x the area of step 20 and 10x its duration: 3.5 um microtubules of 146 monomers, KIF5B and NCD of 3 monomers diffusing in the plane'
+  seed: 1
+  n_frames: 120000
+  dt: 1.0
+  record_cap: 241
+  save_every_min: 10.0
+  boundary: free
+  dim: 3
+  world: [240.0, 240.0, 4.8]
+  units: {length_um: 0.04, time_s: 1.28e-05}
+fields:
+  mpm_grid: {frame: mpm_grid, n_grid: 8, per_parent: cell, cell_box: 4.8}
+sets:
+  cell:
+    n: 67272
+    type_layout: ordered
+    types:
+      MT: {count: 19272, shape: ball, material: elastic, youngs: 200.0, density: 1.0}
+      KIF5B: {count: 24000, shape: ball, material: elastic, youngs: 20.0, density: 1.0}
+      NCD: {count: 24000, shape: ball, material: elastic, youngs: 20.0, density: 1.0}
+    state:
+      pos: {width: 3, role: coordinate, integration: coordinate, boundary: world}
+      vel: {width: 3, role: rate, integration: rate, record: false}
+      bonded: {width: 1, record: false}
+      adh: {width: 6, record: false}
+      valence: {width: 1, record: false}
+      site: {width: 1, record: false}
+      molecule: {width: 1, record: false}
+  pt:
+    entity: mpm_particle
+    parent: cell
+    per_parent: 27
+    density: 1.0
+    radius: 0.5
+    state:
+      pos: {width: 3, role: coordinate, integration: coordinate, boundary: world}
+      vel: {width: 3, role: rate, integration: rate, record: false}
+      pid: {width: 1}
+      cellc: {width: 1, record: false}
+      face: {width: 1, record: false}
+  junction:
+    n: 0
+    buffer: 1048576
+    state:
+      ca: {width: 1, integration: none}
+      cb: {width: 1, integration: none}
+      fg: {width: 1, integration: none, record: false}
+      rho: {width: 1, integration: first_order}
+      area: {width: 1, integration: none}
+      load: {width: 1, integration: none}
+operators:
+- op: motor_walk
+  implementation: tubule_points_warp
+  at: pt
+  cells: cell
+  track: MT
+  speed: {KIF5B: 0.0064, NCD: -0.00128}
+  reach: 0.9
+  gain: 0.9
+  max_accel: 0.00226
+  molecule_block: molecule
+  relative: true
+  periodic: true
+- op: membrane_anchor
+  model: plane
+  at: pt
+  cells: cell
+  height: {KIF5B: 1.5, NCD: 1.5, MT: 2.15}
+  stiffness_default: 0.2
+  z_damping: 0.5
+  drag: {KIF5B: 0.0, NCD: 0.0}
+- {op: thermal_bath, at: pt, friction: 0.0125, kT: 2.5e-05, substep_dt: 0.01, seed: 1, implementation: langevin_warp}
+- op: active_force
+  at: pt
+  wall_stiffness: 400.0
+  lo: [-1.0e6, -1.0e6, 0.6]
+  hi: [1.0e6, 1.0e6, 4.2]
+  model: box_slab_warp
+- op: pair_potential
+  at: pt
+  cells: cell
+  repulsion_strength: 600.0
+  contact_slack: 0.2
+  contact_surface_tension:
+  - [0.0, 0.0, 0.0]
+  - [0.0, 0.0, 0.0]
+  - [0.0, 0.0, 0.0]
+  contact_edge_width: 0.2
+  implementation: cell_contact_warp_pp_groups
+  periodic: true
+  chain_block: molecule
+  groups: [[MT], [KIF5B, NCD]]
+  dx: 0.2
+- {op: apical_junction, at: pt, cells: cell, k: 5.4, reach: 0.29, shell: 1000000000.0, skip_block: bonded, chain_block: molecule, implementation: warp_chain}
+- {op: contact_finder, at: junction, points: pt, cells: cell, spacing: 0.2, bond_range: 0.45, implementation: sites, site_block: site, periodic: true}
+- op: bond_binding
+  implementation: delta_g_motor_step
+  track: MT
+  molecule_block: molecule
+  at: junction
+  cells: cell
+  binding_rate: 1.0
+  bond_strength: 0.01
+  bell: area
+  min_area: 0.12
+  delta_g:
+  - [null, -8.0, -7.0]
+  - [-8.0, null, null]
+  - [-7.0, null, null]
+  delta_g_unit: kT
+  temperature_K: 298.15
+  delta_g_reference: contact
+  stochastic: true
+  seed: 1
+  valence_block: valence
+- {op: bond_springs, at: pt, junctions: junction, bond_stiffness: 0.001, bond_damping: 0.0, spacing: 0.2, bond_rest_length: 0.22, bond_range: 0.45, implementation: warp}
+- {op: mpm_strain, at: pt, implementation: warp}
+- {op: mpm_scatter, at: mpm_grid, from: pt, drag: 0.0, implementation: warp_pp_lean}
+- {op: mpm_grid_update, at: mpm_grid, implementation: solved_in_gather}
+- {op: mpm_gather, at: pt, from: mpm_grid, implementation: warp_pp_solve}
+- {op: aggregate_centroid, at: cell, child: pt}
+schedule:
+- contact_finder
+- bond_binding
+- motor_walk
+- membrane_anchor
+- pair_potential
+- bond_springs
+- steps: [thermal_bath, active_force, pair_potential, bond_springs, apical_junction, mpm_strain, mpm_scatter, mpm_grid_update, mpm_gather]
+  substep_dt: 0.01
+  capture: true
+- aggregate_centroid
+seed:
+- op: seed_positions
+  model: packed
+  at: pt
+  cell_set: cell
+  um_per_unit: 0.04
+  centre_um: [0.0, 0.0, 0.0]
+  centre: [0.0, 0.0, 0.0]
+  value_block: bonded
+  kinds:
+  - name: MT
+    points: 27
+    shape: &id001
+    - block
+    - [3, 3, 3]
+  - name: KIF5B
+    points: 27
+    shape: *id001
+  - name: NCD
+    points: 27
+    shape: *id001
+  counts: {}
+  chains:
+  - {kind: MT, n: 132, m: 146, bend: 0.02}
+  - {kind: KIF5B, n: 8000, m: 3, bend: 0.2}
+  - {kind: NCD, n: 8000, m: 3, bend: 0.2}
+  box:
+  - [0.6, 0.6, 0.6]
+  - [239.4, 239.4, 4.2]
+  gap: 0.3
+  seed: 1
+  slots: 27
+  spacing: 0.2
+  columns:
+    valence: {MT: 2, KIF5B: 1, NCD: 1}
+  sites: 1
+  molecule: true
+plotting:
+  renderer: vtk_points
+  subject: pt
+  render_3d: contour
+  point_volume: 0.008000000000000002
+  cell_colours: type
+  colors: {MT: '#1B5E20', KIF5B: '#FF40FF', NCD: '#40E6FF'}
+  surface_opacity: 1.0
+  background: '#8d99a6'
+  foreground: white
+  box_frame: false
+  camera: {elev: 90, azim: -90}
+  zoom: 1.0
+  duration_s: 10
+  slow_motion: 1
+  bond_lines: true
+  section_z: [0.6, 4.2]
+  periodic: true

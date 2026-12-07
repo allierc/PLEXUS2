@@ -1,0 +1,5 @@
+time   2026-12-01 19:57:39
+run    /groups/saalfeld/home/allierc/GraphData/graphs_data/tissue/exp09_er_lp3_t10_walls (point; ink look, every cell its own colour, by id, tools/exp29_studio.py)
+drawn  400 of 1992 stored rows; activator scale 0..1 (99.5th percentile of the whole run)
+insets cells 1290 -> 1290; activator distribution; cell volume (µm³) mean 0.0001131 -> 0.0001131, y to 0.0001188
+why    exp09_er_lp3_t10_walls: step 34 (Pol II-Pol II 1.0 kT as in the paper) in the GEOMETRY OF THE PAPER'S CODE (github lhilbert/EnhancerShoeBox): harmonic walls acting 3 bead diameters (180 nm) inside every face (usable space 20 x 13 x 8 beads, 2.8 x denser Pol II than steps 34-37), chain anchors 2 beads from their walls and 7.5 beads apart, held by stiff springs (the code freezes them), bonds 180 kT per bead diameter squared, chains of 123 and 247 beads; threshold 10 Ser5P, activation 1 per min; super-enhancer dark blue, Pol II pink, the gene red when induced and yellow when active, RBP/RNP hidden

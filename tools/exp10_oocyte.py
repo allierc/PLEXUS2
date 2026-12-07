@@ -24,7 +24,7 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(ROOT, "src"), os.path.join(ROOT, "tools"), os.path.join(ROOT, "discovery_okuda")]
+sys.path[:0] = [os.path.join(ROOT, "src"), os.path.join(ROOT, "tools"), ROOT]
 import numpy as np  # noqa: E402
 import yaml  # noqa: E402
 

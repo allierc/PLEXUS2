@@ -1,0 +1,251 @@
+general:
+  name: exp09_er_lp3_t10_k5
+  headline: 'exp09 engage-and-release (Wachter, Gadzekpo et al. 2026): affinity region 3 beads, threshold 10 Ser5P, activation 5 per min, two wall anchors per chain, gene at the centre'
+  seed: 1
+  n_frames: 400000
+  dt: 0.005
+  record_cap: 2000
+  boundary: free
+  dim: 3
+  world:
+  - 26.0
+  - 19.0
+  - 14.0
+  units:
+    length_um: 0.06
+    time_s: 0.6
+fields: {}
+sets:
+  cell:
+    n: 1289
+    type_layout: ordered
+    types:
+      IC:
+        count: 316
+      SE:
+        count: 50
+      P_off:
+        count: 3
+      P_ind:
+        count: 0
+      P_act:
+        count: 0
+      G_ind:
+        count: 0
+      G_act:
+        count: 0
+      S5P_off:
+        count: 370
+      S5P:
+        count: 0
+      RBP:
+        count: 550
+      RNP:
+        count: 0
+    state:
+      pos:
+        width: 3
+        role: coordinate
+        integration: first_order
+        boundary: free
+      vel:
+        width: 3
+        role: rate
+        integration: rate
+        record: false
+      role:
+        width: 1
+        integration: none
+        record: false
+      chain:
+        width: 1
+        integration: none
+        record: false
+      anchor:
+        width: 3
+        integration: none
+        record: false
+      anchored:
+        width: 1
+        integration: none
+        record: false
+      gene_state:
+        width: 1
+        integration: none
+        record: true
+      s5p_near:
+        width: 1
+        integration: none
+        record: true
+operators:
+- op: pair_potential
+  model: soft_lj_typed
+  at: cell
+  f_max: 80.0
+  pairs:
+    S5P-S5P:
+    - 1.0
+    - 1.0
+    - 2.5
+    S5P-SE:
+    - 1.25
+    - 1.0
+    - 2.5
+    S5P-P_ind:
+    - 2.0
+    - 1.0
+    - 2.5
+    RNP-RNP:
+    - 1.0
+    - 1.0
+    - 2.5
+    RNP-G_act:
+    - 1.0
+    - 1.0
+    - 2.5
+    S5P-IC:
+    - 1.5
+    - 2.0
+    - 2.0
+    S5P-G_act:
+    - 1.5
+    - 1.5
+    - 1.5
+    S5P-P_act:
+    - 1.5
+    - 1.5
+    - 1.5
+    G_ind-IC:
+    - 1.5
+    - 1.5
+    - 1.5
+    G_ind-G_act:
+    - 1.5
+    - 1.5
+    - 1.5
+    G_act-IC:
+    - 1.5
+    - 1.5
+    - 1.5
+    G_act-G_act:
+    - 1.5
+    - 1.5
+    - 1.5
+    G_act-SE:
+    - 1.5
+    - 1.5
+    - 1.5
+    RNP-IC:
+    - 1.5
+    - 1.5
+    - 1.5
+    RNP-G_ind:
+    - 1.5
+    - 1.5
+    - 1.5
+    RNP-SE:
+    - 1.5
+    - 1.5
+    - 1.5
+    RNP-P_ind:
+    - 1.5
+    - 1.5
+    - 1.5
+    RNP-P_act:
+    - 1.5
+    - 1.5
+    - 1.5
+- op: bonded_network
+  model: chain_harmonic
+  at: cell
+  k: 100.0
+  rest: 1.0
+  rest_start: 0.033
+  ramp: 2000
+- op: tether
+  model: harmonic
+  at: cell
+  k: 50.0
+- op: confine
+  model: harmonic_box
+  at: cell
+  lo:
+  - 0.5
+  - 0.5
+  - 0.5
+  hi:
+  - 25.5
+  - 18.5
+  - 13.5
+  k: 50.0
+- op: thermal_bath
+  implementation: langevin_md
+  at: cell
+  damp: 0.5
+  kT: 1.0
+  seed: 1
+- op: species_reaction
+  model: engage_release
+  at: cell
+  every: 200
+  step_s: 0.6
+  s5p_on: 15
+  rnp_ramp: 500
+  rnp_final: 0.9
+  induce: 150
+  t_act: 10
+  k_act: 5.0
+  r_count: 3.0
+  active_steps: 50
+  seed: 1
+schedule:
+- species_reaction
+- pair_potential
+- bonded_network
+- tether
+- confine
+- thermal_bath
+seed:
+- op: seed_positions
+  model: shoe_box
+  at: cell
+  box:
+  - 26.0
+  - 19.0
+  - 14.0
+  n_left: 123
+  n_right: 246
+  se: 50
+  lp: 3
+  gene: 5
+  n_s5p: 370
+  n_rbp: 550
+  seed: 1
+plotting:
+  dot_radius:
+    IC: 0.5
+    SE: 0.5
+    P_off: 0.5
+    P_ind: 0.5
+    P_act: 0.5
+    G_ind: 0.5
+    G_act: 0.5
+    S5P_off: 0.15
+    S5P: 0.15
+    RBP: 0.15
+    RNP: 0.5
+  colors:
+    IC: '#8d99ae'
+    SE: '#1f4e9c'
+    P_off: '#8d99ae'
+    P_ind: '#E63946'
+    P_act: '#FDE725'
+    G_ind: '#E63946'
+    G_act: '#FDE725'
+    S5P_off: '#f4a6b0'
+    S5P: '#f4a6b0'
+    RBP: '#cfcfcf'
+    RNP: '#cfcfcf'
+  cell_colours: type
+  background: '#8d99a6'
+  foreground: white

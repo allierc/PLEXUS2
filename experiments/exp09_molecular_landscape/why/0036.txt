@@ -1,0 +1,5 @@
+time   2026-12-01 17:14:57
+run    /groups/saalfeld/home/allierc/GraphData/graphs_data/tissue/exp09_er_lp3_t10_k5 (point; ink look, every cell its own colour, by id, tools/exp29_studio.py)
+drawn  400 of 1992 stored rows; activator scale 0..1 (99.5th percentile of the whole run)
+insets cells 1289 -> 1289; activator distribution; cell volume (µm³) mean 0.0001131 -> 0.0001131, y to 0.0001188
+why    exp09_er_lp3_t10_k5 RERUN WITH LANGEVIN DYNAMICS (the first version, Brownian, jumped across the narrow Pol II wells and formed no cluster): ENGAGE-AND-RELEASE, the shoe-box polymer simulation of Wachter, Gadzekpo et al. 2026 (bioRxiv 10.64898/2026.11.29.770050) rebuilt in Plexus (chromatin_ops.py): two chromatin chains of 60 nm beads (white tubes), each anchored by its two ends to two points of its own wall, the super-enhancer (dark blue) with 370 Ser5P Pol II particles (pink), the gene (affinity region 3 beads, 30 kb, and a 5-bead body) starting at the box centre, red when induced (from 90 s), yellow when active; RBP/RNP hidden; threshold 10 Ser5P, activation 5 per min; 2,000 steps of 0.6 s (20 min)

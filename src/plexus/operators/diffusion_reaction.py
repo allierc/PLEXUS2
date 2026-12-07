@@ -2256,7 +2256,7 @@ class Grow3D(Lateral):
         # twice its age's size at frame 0 -- the large, young cells and the first division wave of exp 11 (Finding 130).
         # `general.warmup: 0` turns the warm-up, and with it this hold, off.
         _wu = int(getattr(H, "warmup", 0) or 0)
-        if _wu > 0 and int(getattr(H, "frame", 0) or 0) < _wu:
+        if _wu > 0 and int(getattr(H, "frame", 0) or 0) < _wu and getattr(H, "warmup_hold", True):     # general.warmup_hold: false grows through it
             ds = ds * 0.0
         # THE CEILING IS FOR A TISSUE WITH NO DIVIDER, AND ONLY FOR ONE.
         #
@@ -3895,6 +3895,10 @@ class CellGrowMPMActivator(CellGrowMPM):
         self.rho_lam = float(params.get("rho_lam", 0.0)); self.lam_gain = float(params.get("lam_gain", 1.0))
         self.stop_when_full = bool(params.get("stop_when_full", True))
 
+    def switch(self, a):
+        """[n] activator (>= 0) -> [n] the extra growth factor g / (1 + (a_sw / a)^n)."""
+        return self.lam_gain / (1.0 + (self.a_sw / a.clamp(min=1e-30)) ** self.hill)
+
     def forward(self, H, mask=None):
         out = super().forward(H, mask)
         C = H.level(self.at)
@@ -3915,7 +3919,7 @@ class CellGrowMPMActivator(CellGrowMPM):
         # mass (exp08 r09: a cell shed from the shell lost its neighbours' inhibitor, its activator ran away, and cell_populate stopped the run at frame ~670 on
         # "cannot convert float NaN to integer"). A non-finite activator reads as saturated
         a = torch.nan_to_num(C.state[:, sch[self.chem_block][0] + self.channel], nan=float("inf"), posinf=float("inf"), neginf=0.0).clamp(min=0.0)
-        f = self.rho_lam + self.lam_gain / (1.0 + (self.a_sw / a.clamp(min=1e-30)) ** self.hill)
+        f = self.rho_lam + self.switch(a)
         d = out[key][:, 0] * f
         if self.stop_when_full and bool(live.all()):                # every slot of the set holds a live cell: no daughter can be placed (T-40)
             d = torch.zeros_like(d)

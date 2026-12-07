@@ -516,7 +516,7 @@ def bullet_links(s: dict, F: dict, expect: dict | None = None) -> dict:
     model_path = s.get("path")
     try:
         p0 = model_path if os.path.isabs(model_path) else os.path.join(ROOT, model_path)
-        raw = yaml.safe_load(open(p0)) or {}
+        raw = _summary().training_form(yaml.safe_load(open(p0)) or {})
         m = (raw.get("model") or raw.get("spec")) if raw.get("learnable") else None
         if m:
             model_path = m if os.path.isabs(m) else os.path.join(ROOT, m)
@@ -698,9 +698,10 @@ def _physics(path: str) -> dict:
     import yaml
     raw = yaml.safe_load(open(path)) or {}
     out = {k: v for k, v in _flat(raw).items() if not _DIFF_SKIP.match(k)}
-    if raw.get("learnable") and (raw.get("model") or raw.get("spec")):
+    tf = _summary().training_form(raw)
+    if tf.get("learnable") and (tf.get("model") or tf.get("spec")):
         try:
-            mp = _summary()._model_path(os.path.realpath(path), raw)
+            mp = _summary()._model_path(os.path.realpath(path), tf)
             mraw = yaml.safe_load(open(mp)) or {}
             out.update({f"model_spec.{k}": v for k, v in _flat(mraw).items() if not _DIFF_SKIP.match(k)})
             out.pop("model", None); out.pop("spec", None)
@@ -767,7 +768,7 @@ def facts(s: dict, raw: dict | None = None, context: str = "", diff: list | None
         p0 = s["path"] if os.path.isabs(s["path"]) else os.path.join(ROOT, s["path"])
         raw = yaml.safe_load(open(p0)) or {}
         if s.get("training"):                                   # the sets are the MODEL's
-            train_raw = raw
+            train_raw = raw = _summary().training_form(raw)
             raw = yaml.safe_load(open(_summary()._model_path(os.path.realpath(p0), raw))) or {}
     rs = raw.get("sets") or {}
 

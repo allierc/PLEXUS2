@@ -534,7 +534,7 @@ def apply_learnable_blocks(H, sim) -> list:
 def run(sim: Spec, out_path: str | None = None, device: str = "cpu",
         on_frame=None, progress: bool = False,
         grad: bool = False, batch: int = 1, on_seeded=None,
-        on_ready=None) -> tuple[Hierarchy, dict]:
+        on_ready=None, wrap_tick=None) -> tuple[Hierarchy, dict]:
     """Forward-simulate `sim`. Returns (Hierarchy, recorded trajectory).
 
     Order: build the Hierarchy, seed x_0, instantiate the operators once, then per tick run the
@@ -546,6 +546,9 @@ def run(sim: Spec, out_path: str | None = None, device: str = "cpu",
       on_ready(H)   once, after the operators exist (`H.operators`) and before tick 0 -- the moment
                     to set operator parameters.
       on_frame(H, tick)  after every tick.
+      wrap_tick(H, tick, do_tick)  in place of the tick itself: `do_tick(tick)` runs that tick's schedule and integration (everything
+                    that changes the state) and may be called AGAIN for an earlier tick -- a gradient checkpoint recomputes a tick during
+                    the backward pass (`plexus.trainer_recurrent`). None (default): the tick runs as it always did.
 
     `grad=True` keeps the autograd tape over the whole rollout, so a loss on the FINAL state
     differentiates back to x_0 and to tensor-valued operator parameters. Opt-in: the tape costs
@@ -612,6 +615,7 @@ def run(sim: Spec, out_path: str | None = None, device: str = "cpu",
     # warm-up: `Spec.warmup` = W ticks run before the recorded frames; frame gates and strides
     # read the recorded-frame clock f = tick - W (f < 0 reads as frame 0). W is set from the spec below.
     W = 0
+    Wg = 0                                                # the clock the operators' windows read: tick - Wg (Wg = W, or 0 with warmup_hold false)
     _inst_names = [_nm for _nm, _ob, _sel, _g in inst]
     _inst_gates = [_g for _nm, _ob, _sel, _g in inst]
 
@@ -717,9 +721,9 @@ def run(sim: Spec, out_path: str | None = None, device: str = "cpu",
             if nm != op_name or _j not in _want:
                 continue
             # tick 0 runs every kind, recorders included, so the positions and topology series both start there
-            if not (after_frame <= max(tick - W, 0) < before_frame):
+            if not (after_frame <= max(tick - Wg, 0) < before_frame):
                 continue                                 # engine-level frame gate (skip = no delta, no RNG drawn)
-            if every > 1 and (tick - W) % every != 0:
+            if every > 1 and (tick - Wg) % every != 0:
                 continue                                 # multi-rate: run this operator only every `every` ticks
             snap = ({n: l.state.clone() for n, l in H.levels.items()}
                     if tick == 0 and not getattr(ob, "MAY_MUTATE_INTEGRATED_STATE", False) else None)
@@ -754,11 +758,18 @@ def run(sim: Spec, out_path: str | None = None, device: str = "cpu",
         _wd = max([int((getattr(_l, "_mesh", None) or {}).get("ref_frame", 0) or 0) for _l in H.levels.values()] + [0])
     W = max(int(_wd), 0)
     H.warmup = W
+    H.warmup_hold = bool(getattr(sim, "warmup_hold", True))     # False: the warm-up only goes unrecorded, growth runs through it
+    # THE OPERATORS' CLOCK. With the hold (the settle window) every window and stride reads the recorded-frame clock tick - W, a warm-up tick reading as frame 0.
+    # Without it (warmup_hold false, exp08 2026-11-23) the run is a run of W + n_frames ticks whose first W are not recorded: the windows read the tick itself.
+    # With the recorded clock a seed operator in the schedule (window [0, 1) of the recorded clock) ran at EVERY warm-up tick and again at recorded frame
+    # 0, re-seeding the mesh and the chemistry there: the warm-up was erased (bank_r400nf0's row 0 held the seeded activator, 0.052)
+    Wg = W if H.warmup_hold else 0
     if W > 0:
         _shifted = {t + W: i for t, i in rec_index.items()}
         rec_index.clear(); rec_index.update(_shifted)
-        print(f"[engine] warm-up: {W} tick(s) before frame 0, not recorded -- the settle window runs with the "
-              f"size rules idle and `cell_grow` holding (general.warmup: 0 restores the recorded window)", flush=True)
+        print(f"[engine] warm-up: {W} tick(s) before frame 0, not recorded -- " + ("the settle window runs with the "
+              f"size rules idle and `cell_grow` holding (general.warmup: 0 restores the recorded window)" if H.warmup_hold else
+              "every operator runs through it, growth included (general.warmup_hold: false)"), flush=True)
     ticks = range(W + sim.n_frames + 1)
     if progress:                                     # live progress bar over the simulated frames
         try:
@@ -772,9 +783,39 @@ def run(sim: Spec, out_path: str | None = None, device: str = "cpu",
     _dt_of = None                                    # per-tick frame duration (`general.dt_schedule`); None keeps H.dt == sim.dt
     if getattr(sim, "dt_schedule", None):
         _dt_of = [float(d) for f, d in sim.dt_schedule for _ in range(int(f))]
+    def _do_tick(tick):
+        """The state-changing part of one tick: clocks and per-tick bookkeeping, the schedule, the integration. Split out so a caller's
+        `wrap_tick` can run it under a gradient checkpoint, which calls it a second time for the same tick during the backward pass."""
+        H.frame = tick                           # current tick (read by prescribed fields, e.g. playback)
+        H.frame_t.fill_(float(tick))             # the same, reachable from inside a CUDA graph
+        if _dt_of is not None:                   # `general.dt_schedule`: this frame's own duration
+            H.dt = _dt_of[min(tick, len(_dt_of) - 1)]
+        # H.micro counts micro-steps (ticks AND substeps): a shared grid clears on the first
+        # scatter of a new micro-step and accumulates on the later ones
+        H.micro = getattr(H, "micro", 0) + 1
+        H.zero_delta()
+        _seen_this_tick.clear()                  # mention of a name -> instance, per tick
+        _live_by_name.clear()
+        _live_by_name.update(_live_instances(_inst_names, _inst_gates, tick - Wg))    # ... and only instances whose window is open
+        # ===== 2. SCHEDULE: each step runs its operators, which add their output into H's per-set deltas;
+        #        a plain step runs once, a substep block (`substep_dt`) runs `count` times per frame
+        for step in sim.schedule:                # operators accumulate per-set deltas
+            # substep block `{substep_dt: <dt_sub>, steps: [...]}`: run `steps` round(H.dt / dt_sub)
+            # times per frame at dt_sub (e.g. MPM strain -> P2G -> grid -> G2P). Deltas from the
+            # outer schedule (gravity) persist across it
+            if isinstance(step, dict) and "substep_dt" in step:
+                run_substep_block(H, sim, step, inst, tick, device, _live_ids(_inst_gates, tick - Wg),
+                                  _run_scheduled, _seen_this_tick, _substep_state)
+                continue
+            # plain step: run each named operator once
+            for op_name in (step if isinstance(step, list) else [step]):
+                _run_scheduled(op_name, tick)
+        # ===== 3. INTEGRATE: turn each set's summed delta into its next state, once per tick
+        _integrate(H, H.dt)                      # integrate each set once, at end of tick (H.dt == sim.dt unless dt_schedule)
+
     with (contextlib.nullcontext() if grad else torch.no_grad()):     # tape only when asked (`grad`)
         for tick in ticks:                           # one tick = one pass of the schedule + integrate
-            # ===== 1. PREAMBLE: clocks and per-tick state, and which operator instances are live in this frame
+            # ===== 1. PREAMBLE: the tick's wall clock, the one-time compile, the progress bar (its clocks and per-tick state are in `_do_tick`)
             _t_tick = time.perf_counter()            # wall time of the whole tick, recorder included
             if tick == 1:
                 _install_compile()                   # after tick 0 has warmed every run-constant cache
@@ -783,32 +824,10 @@ def run(sim: Spec, out_path: str | None = None, device: str = "cpu",
                 if _r:
                     ticks.set_postfix_str(f"{1000.0 / _r:.1f} ms/frame  {_r:.2f} fps",
                                           refresh=False)
-            H.frame = tick                           # current tick (read by prescribed fields, e.g. playback)
-            H.frame_t.fill_(float(tick))             # the same, reachable from inside a CUDA graph
-            if _dt_of is not None:                   # `general.dt_schedule`: this frame's own duration
-                H.dt = _dt_of[min(tick, len(_dt_of) - 1)]
-            # H.micro counts micro-steps (ticks AND substeps): a shared grid clears on the first
-            # scatter of a new micro-step and accumulates on the later ones
-            H.micro = getattr(H, "micro", 0) + 1
-            H.zero_delta()
-            _seen_this_tick.clear()                  # mention of a name -> instance, per tick
-            _live_by_name.clear()
-            _live_by_name.update(_live_instances(_inst_names, _inst_gates, tick - W))     # ... and only instances whose window is open
-            # ===== 2. SCHEDULE: each step runs its operators, which add their output into H's per-set deltas;
-            #        a plain step runs once, a substep block (`substep_dt`) runs `count` times per frame
-            for step in sim.schedule:                # operators accumulate per-set deltas
-                # substep block `{substep_dt: <dt_sub>, steps: [...]}`: run `steps` round(H.dt / dt_sub)
-                # times per frame at dt_sub (e.g. MPM strain -> P2G -> grid -> G2P). Deltas from the
-                # outer schedule (gravity) persist across it
-                if isinstance(step, dict) and "substep_dt" in step:
-                    run_substep_block(H, sim, step, inst, tick, device, _live_ids(_inst_gates, tick - W),
-                                      _run_scheduled, _seen_this_tick, _substep_state)
-                    continue
-                # plain step: run each named operator once
-                for op_name in (step if isinstance(step, list) else [step]):
-                    _run_scheduled(op_name, tick)
-            # ===== 3. INTEGRATE: turn each set's summed delta into its next state, once per tick
-            _integrate(H, H.dt)                      # integrate each set once, at end of tick (H.dt == sim.dt unless dt_schedule)
+            if wrap_tick is None:
+                _do_tick(tick)
+            else:
+                wrap_tick(H, tick, _do_tick)
             # ===== 4. RECORD: positions, state blocks, meshes and fields of recorded frames; the on_frame callback; the tick time
             ri = rec_index.get(tick)                 # None on un-recorded ticks (strided long runs)
             if ri is not None:

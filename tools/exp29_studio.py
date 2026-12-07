@@ -418,6 +418,7 @@ def time_axis(spec, ticks_or_rows):
 POINT_VOLUME = {"v": None}                           # `--point-volume V`: over the spec's own (exp05's MPM cells: a ball of volume 1 seeded with 125 points by voronoi_parent, 0.008, and their spec names no point_spacing)
 SECTION_SLAB = {"h": None}                           # `--section-slab H` (Cedric, 2026-11-15, exp05: "render from now two panels full view and cross section"): the second panel of `--section` shows only the cells within H length units of the plane through the tissue's centre, seen face-on (a thin slice), instead of the whole far half
 SECTION_VIEW = {"cam": None}                         # `--section-view elev,azim`: the camera of the cross-section panel (default: the main camera's)
+CHAIN_TUBES = {"types": [], "r": 0.15}             # `--chain-tubes TYPE ...`: point cells of these types drawn as tubes through consecutive slots (a bead chain), not spheres
 SECTION_WHOLE = {"on": False}                        # `--section-whole`: with `--dots` and `--section-slab`, a body is kept or left out WHOLE by its centre's distance to the plane (no body cut)
 BOND_PAIRS = []                                      # `--bond-pairs A-B ...`: an inset, the held bonds (live junction rows of rho > 0.5) of each pair of cell types against time
 CHAIN_LENGTH = {"groups": []}                        # `--chain-length TYPE [A+B ...]`: one inset per group, the distribution of the end-to-end length of those types' chains (the spec's seed `chains`)
@@ -494,11 +495,20 @@ class MPMRun:
         self.fake = fake
         self.t, self.t_unit = time_axis(spec, self.rows)
         self._X = None
+        self.box = None                                              # `plotting.periodic`: x and y box lengths; each body is folded into [0, L) by its own centre
+        if _pl.get("periodic") and self.cpos is not None:
+            self.box = np.asarray(spec["general"]["world"], np.float64)[:2]
+            self.fold = np.zeros_like(self.cpos)
+            self.fold[..., :2] = -self.box * np.floor(self.cpos[..., :2] / self.box)
+            self.cpos = self.cpos + self.fold
 
     def positions(self, rows):
         if self._X is None:
             self._X = self.z["pt__pos"]
-        return self._X[rows].astype(np.float64)
+        X = self._X[rows].astype(np.float64)
+        if self.box is not None:
+            X = X + self.fold[rows][self.pid[rows]] if np.ndim(rows) == 0 else X + np.take_along_axis(self.fold[rows], self.pid[rows][..., None], axis=-2)
+        return X
 
     def activator(self, t):
         """[ncell] activator of row t (zeros where the run has no chemistry); `--fake-act radial` fabricates one for a test."""
@@ -607,6 +617,16 @@ def _draw_point_cells(pl, R, k, a_top):
     """Row k of a point-cell run: one sphere per live cell (a template sphere scaled to the cell's radius and moved to its centre), one mesh."""
     import pyvista as pv
     cells = np.flatnonzero(R.live[k])
+    hide = [R.type_names.index(nm) for nm, v in TYPE_OPACITY.items() if float(v) <= 0.0 and nm in R.type_names]
+    if hide and len(cells):                                   # `--type-opacity TYPE=0`: that type's cells left out (by their type at this row)
+        ntk = R.node_type_t[min(int(k), len(R.node_type_t) - 1)] if getattr(R, "node_type_t", None) is not None else R.node_type
+        cells = cells[~np.isin(ntk[cells], hide)]
+    if CHAIN_TUBES["types"] and len(cells):
+        ntk = R.node_type_t[min(int(k), len(R.node_type_t) - 1)] if getattr(R, "node_type_t", None) is not None else R.node_type
+        tub = [R.type_names.index(nm) for nm in CHAIN_TUBES["types"] if nm in R.type_names]
+        on = np.isin(ntk[cells], tub)
+        _draw_chain_tubes(pl, R, k, cells[on])
+        cells = cells[~on]
     if not len(cells):
         return
     if "t" not in _SPHERE:
@@ -623,6 +643,28 @@ def _draw_point_cells(pl, R, k, a_top):
     surf["rgb"] = np.repeat(cols.astype(np.uint8), nv, axis=0)
     pl.add_mesh(surf, scalars="rgb", rgb=True, smooth_shading=True, pbr=False, specular=0.0,
                 diffuse=0.15, ambient=0.85, name="cell_all", show_scalar_bar=False, opacity=1.0)
+
+
+def _draw_chain_tubes(pl, R, k, cells):
+    """The bead chains among `cells` (slots in order): a tube of radius `--tube-radius` through every pair of consecutive slots closer than 2 bead radii x 1.6
+    (consecutive beads of one chain), coloured bead by bead in its type's colour."""
+    import pyvista as pv
+    if len(cells) < 2:
+        return
+    X = R.positions(k)
+    i = cells[:-1][np.diff(cells) == 1]
+    j = i + 1
+    ok = np.linalg.norm(X[j] - X[i], axis=1) < 1.6 * (R.radius[i] + R.radius[j])
+    i, j = i[ok], j[ok]
+    if not len(i):
+        return
+    pts = np.ascontiguousarray(X[cells], np.float32)
+    idx = {int(c): n for n, c in enumerate(cells)}
+    lines = np.stack([np.full(len(i), 2), [idx[int(a)] for a in i], [idx[int(b)] for b in j]], 1).ravel()
+    poly = pv.PolyData(pts, lines=lines)
+    poly["rgb"] = np.stack([cell_rgb_R(R, c) for c in cells.tolist()]).astype(np.uint8)
+    tube = poly.tube(radius=float(CHAIN_TUBES["r"]), n_sides=14, scalars=None, capping=True)
+    pl.add_mesh(tube, scalars="rgb", rgb=True, smooth_shading=True, specular=0.0, diffuse=0.15, ambient=0.85, name="cell_tubes", show_scalar_bar=False)
 
 
 def wedge_volumes(pos, es, et, ef, nF):
@@ -1164,8 +1206,11 @@ def _draw_bond_lines(pl, R, k, cut, c0, view):
         return
     ca = np.rint(np.asarray(z["junction__ca"][k])[h, 0]).astype(np.int64)
     cb = np.rint(np.asarray(z["junction__cb"][k])[h, 0]).astype(np.int64)
-    cp = np.asarray(z["cell__pos"][k], np.float64)
+    cp = R.cpos[k] if getattr(R, "box", None) is not None else np.asarray(z["cell__pos"][k], np.float64)
     A, B = cp[ca], cp[cb]
+    if getattr(R, "box", None) is not None:                         # periodic: B as the copy nearest to A
+        d = B[:, :2] - A[:, :2]
+        B = B.copy(); B[:, :2] = A[:, :2] + d - R.box * np.round(d / R.box)
     if cut:
         da, db = (A - np.asarray(c0)) @ np.asarray(view), (B - np.asarray(c0)) @ np.asarray(view)
         hh = SECTION_SLAB["h"]
@@ -2168,6 +2213,8 @@ def main():
     ap.add_argument("--cell-cut", action="store_true", help="with --cut: the section cell by cell, a cell on the camera's side of the plane through the centre left out whole, the others whole (no clipping)")
     ap.add_argument("--zoom", type=float, default=1.0, help="with --bare: the camera Z times closer to the centre of the framed points (1 = all of them in the window)")
     ap.add_argument("--dots-nucleus", action="store_true", help="with --dots: the points of a cell's nucleus (the spec's plotting.contour_bodies.nucleus block) in its nucleus_color")
+    ap.add_argument("--chain-tubes", nargs="*", default=[], metavar="TYPE", help="point cells of these types drawn as a tube through consecutive slots (bead chains) instead of spheres")
+    ap.add_argument("--tube-radius", type=float, default=0.15, help="with --chain-tubes: the tube's radius, length units")
     ap.add_argument("--section-whole", action="store_true", help="with --dots and --section-slab: a body kept or left out whole by its centre's distance to the plane, none cut")
     ap.add_argument("--bond-pairs", nargs="*", default=[], metavar="A-B", help="an inset: the held bonds (junction rho > 0.5) of each pair of cell types against time (replaces the other insets)")
     ap.add_argument("--chain-length", nargs="*", default=[], metavar="TYPE[+TYPE]", help="one inset per group: the distribution of the end-to-end length of those types' chains, now over frame 0 (A+B: two types in one inset; replaces the other insets)")
@@ -2258,6 +2305,7 @@ def main():
     POINT_VOLUME["v"] = a.point_volume; ACT_CMAP["name"] = a.act_cmap
     MARK_COLOURS.update({kv.split("=")[0]: kv.split("=")[1] for kv in a.mark_colours})
     SECTION_SLAB["h"] = a.section_slab; NO_INSETS["on"] = bool(a.no_insets); SECTION_WHOLE["on"] = bool(a.section_whole)
+    CHAIN_TUBES["types"], CHAIN_TUBES["r"] = list(a.chain_tubes), float(a.tube_radius)
     BOND_PAIRS[:] = list(a.bond_pairs); CHAIN_LENGTH["groups"] = list(a.chain_length); BOND_LINES["on"] = bool(a.bond_lines)
     BODY_SIZE["groups"], BODY_SIZE["torn"] = list(a.body_size), a.mark_torn
     if len(a.bond_pairs and [1] or []) + len(a.chain_length) + len(a.body_size) >= 4:

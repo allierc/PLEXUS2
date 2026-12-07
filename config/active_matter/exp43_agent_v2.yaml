@@ -1,0 +1,55 @@
+general:
+  name: exp43_agent_v2
+  seed: 1
+  dim: 2
+  boundary: periodic
+  world: [50.0, 50.0]
+  units: {length_um: 1.0, time_s: 1.0}
+  n_frames: 3600000
+  dt: 0.001
+  record_cap: 241
+  warmup: 45000
+  warmup_hold: false
+fields: {}
+sets:
+  tubule:
+    n: 54000
+    state:
+      pos: {width: 2, role: coordinate, integration: first_order, boundary: world}
+      rest: {width: 1, integration: first_order, boundary: free}
+  motor:
+    n: 200000
+    type_layout: ordered
+    types:
+      KIF5B: {count: 100000}
+      NCD: {count: 100000}
+    state:
+      pos: {width: 2, role: coordinate, integration: first_order, boundary: world}
+      bound: {width: 1, integration: none}
+      tubule: {width: 1, integration: none, record: false}
+      s: {width: 1, integration: none}
+seed:
+- {op: seed_positions, model: tubule_seeds, at: tubule, motors: motor, nodes: 36, seed_length: 0.05, seed: 1}
+operators:
+- op: motor_transport
+  model: anchor_spring_segments
+  at: motor
+  rods: tubule
+  nodes: 36
+  mobility: 0.28668
+  kT: 0.00411
+  diff: 0.75
+  capture: 0.05
+  k_on: [5.0, 5.0]
+  v: [1.0, -0.2]
+  k_off: [0.1, 0.75]
+  k_link: 30.0
+  F_stall: 6.0
+  F_det: 10.0
+  seed: 1
+  after_frame: 45000
+- {op: brownian, at: tubule, kT: 0.00411, mobility: 0.28668, seed: 2}
+- {op: filament_mechanics, model: implicit_bending, at: tubule, nodes: 36, seg: 0.1, mobility: 0.28668, kappa: 10.0, stretch_relax: 0.12, steric_k: 400.0, steric_r: 0.04, steric_samples: 4, pair_every: 50,
+  grow_speed: 0.1, F_grow: 3.0}
+schedule: [motor_transport, brownian, filament_mechanics]
+plotting: {renderer: none}

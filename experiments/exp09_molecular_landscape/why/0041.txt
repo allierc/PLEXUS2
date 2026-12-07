@@ -1,0 +1,5 @@
+time   2026-12-02 07:52:46
+run    /groups/saalfeld/home/allierc/GraphData/graphs_data/tissue/exp09_er_w_s4 (point; ink look, every cell its own colour, by id, tools/exp29_studio.py)
+drawn  400 of 1992 stored rows; activator scale 0..1 (99.5th percentile of the whole run)
+insets cells 1290 -> 1290; activator distribution; cell volume (µm³) mean 0.0001131 -> 0.0001131, y to 0.0001188
+why    exp09_er_w_s4: step 39 (engage-and-release in the geometry of the paper's code, MD time step 0.005 as the paper) with random seed 4 instead of 1: a run where the gene is NOT held (no entanglement): docks at 1.5 min, released at 7.5 min, docked 6 % of the 20 min (step 39, seed 1: never released, docked 93 %); super-enhancer dark blue, Pol II pink, gene red induced / yellow active, RBP/RNP hidden

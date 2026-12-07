@@ -1,0 +1,12 @@
+{
+  "model": "gemma-4-12B-it",
+  "root": "/workspace/Plexus/experiments/exp09_molecular_landscape/mp4",
+  "records": [
+    {
+      "video": "/workspace/Plexus/experiments/exp09_molecular_landscape/mp4/0030.mp4",
+      "name": "0030",
+      "description": "The simulation shows a dense cluster of interconnected filaments and smaller particles that gradually expands and thins out over time. As the time progresses from 0 to 296 microseconds, the central mass of filaments becomes less concentrated and more dispersed. The individual filaments appear to lengthen and straighten as the overall structure loses its compact shape. By the final frame, the system has transitioned from a dense, tangled network into a more open and sparse arrangement of elongated structures.",
+      "objects": "The scene contains three distinct types of objects: long filaments, shorter rods, and small particles. The filaments are colored red and yellow, forming a complex, intertwined network in the center of the cluster. The shorter rods are blue and are distributed primarily around the periphery of the main filament mass. All objects are represented as elongated cylinders or rods of varying lengths, with the filaments being the largest and most prominent structures."
+    }
+  ]
+}

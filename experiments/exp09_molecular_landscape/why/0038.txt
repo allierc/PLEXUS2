@@ -1,0 +1,5 @@
+time   2026-12-01 19:52:16
+run    /groups/saalfeld/home/allierc/GraphData/graphs_data/tissue/exp09_er_lp3_t10_ss30 (point; ink look, every cell its own colour, by id, tools/exp29_studio.py)
+drawn  400 of 1992 stored rows; activator scale 0..1 (99.5th percentile of the whole run)
+insets cells 1289 -> 1289; activator distribution; cell volume (µm³) mean 0.0001131 -> 0.0001131, y to 0.0001188
+why    exp09_er_lp3_t10_ss30: step 34 (engage-and-release, threshold 10 Ser5P, activation 1 per min) with the Pol II-Pol II attraction raised from the paper's 1.0 kT (Wachter, Gadzekpo et al. 2026, Table 5) to 3 kT (step 37: 1.5 kT); everything else as step 34: two chromatin chains (white tubes) anchored by both ends on opposite walls, super-enhancer dark blue, Pol II pink, the gene red when induced and yellow when active, RBP/RNP hidden; 2,000 steps of 0.6 s (20 min)

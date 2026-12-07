@@ -151,6 +151,9 @@ class Spec:
     save_data: bool = None
     # warm-up ticks before frame 0, not recorded: None = the seed's settle window (`ref_frame`), 0 = none
     warmup: int = None
+    # the warm-up holds growth (the vertex cell_grow's targets) at zero, a settle window (True, the default); False: every operator runs through it, the
+    # warm-up is only frames not recorded (exp08, Cedric 2026-11-23: "regenerate the target with 300 unrecorded frames before frame 0")
+    warmup_hold: bool = True
     # wall-clock minutes between partial saves of `trajectory.npz` during a run (0 = only at the end): a long run can be scored while it goes
     save_every_min: float = 0.0
     # every that many frames the rows recorded since the last chunk are written to `chunks/rows_<first>_<last>.npz` and NO whole trajectory is
@@ -700,6 +703,7 @@ def load(path: str) -> Spec:
         units=parse_units(gv("units", None)),
         save_data=gv("save_data", None),
         warmup=(None if gv("warmup", None) is None else int(gv("warmup", None))),
+        warmup_hold=bool(gv("warmup_hold", True)),
         save_every_min=float(gv("save_every_min", 0.0)),
         save_chunk_frames=int(gv("save_chunk_frames", 0)),
         save_chunk_window=gv("save_chunk_window", None),

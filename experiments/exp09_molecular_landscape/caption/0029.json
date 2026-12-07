@@ -1,0 +1,12 @@
+{
+  "model": "gemma-4-12B-it",
+  "root": "/workspace/Plexus/experiments/exp09_molecular_landscape/mp4",
+  "records": [
+    {
+      "video": "/workspace/Plexus/experiments/exp09_molecular_landscape/mp4/0029.mp4",
+      "name": "0029",
+      "description": "The simulation shows a dense cluster of interconnected filaments and small particles evolving over a period of 296 microseconds. As time progresses, the filaments appear to undergo a structural reorganization, becoming slightly more elongated and less densely packed. The overall shape of the cluster remains relatively stable, though the internal network of connections shifts dynamically. By the final frame, the filaments have settled into a more distinct, sprawling network compared to the initial compact state.",
+      "objects": "The scene contains three types of objects: long filaments in red and yellow, and small rod-like particles in blue. The red and yellow filaments are highly interconnected, forming a complex, tangled network that occupies the central region of the cluster. The blue particles are much smaller and are distributed primarily around the periphery and within the gaps of the filament network. All objects are shown in a 3D-like spatial arrangement, with the filaments measuring roughly 60-80 nm in length and the blue particles being significantly shorter."
+    }
+  ]
+}

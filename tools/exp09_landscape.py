@@ -42,7 +42,7 @@ import numpy as np
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(ROOT, "src"), os.path.join(ROOT, "tools"), os.path.join(ROOT, "discovery_okuda")]
+sys.path[:0] = [os.path.join(ROOT, "src"), os.path.join(ROOT, "tools"), ROOT]
 
 LOG = os.path.join(ROOT, "log", "experiments", "exp09_land")
 RECORD = os.path.join(ROOT, "experiments", "exp09_molecular_landscape")
@@ -1435,11 +1435,14 @@ def _clock(frame, text):
     return np.array(im)
 
 
-def render(key, run=None, name=None, last_only=False, max_frames=300, fps=25, rows_sel=None, view=None, frame_wh=None, use_section=True, bar=True, fit_box=False):
+def render(key, run=None, name=None, last_only=False, max_frames=300, fps=25, rows_sel=None, view=None, frame_wh=None, use_section=True, bar=True, fit_box=False, path=None, bond_lines=None, ink_ppu=None):
     """The movie of a run in the flat-ink look, full frame: per drawn row every body's iso-surface (exp23_studio._cell_surface, as the record's movies draw an MPM cell),
     filled flat in its kind's colour, then gui/flat_ink's ink -- folds and silhouettes from the depth buffer, and a line wherever two DIFFERENT bodies meet, found on a
     second render of the same surfaces with every body in its own id colour (flat_ink tells objects apart by hue, which cannot separate two bodies of one kind) -- and the
-    far bodies mixed toward the ground. Writes data/<name>.mp4 and .png (the last frame); `last_only`: the last stored row alone, PNG only (the preview of a running job)."""
+    far bodies mixed toward the ground. Writes data/<name>.mp4 and .png (the last frame); `last_only`: the last stored row alone, PNG only (the preview of a running job).
+    `path`: a camera move, one (row, focal point, zoom over the fitted view) per movie frame, with an oblique `view`; a fractional row draws the points blended
+    between its two stored rows, and only the bodies in view are built. `bond_lines`: draw the bonds as lines (None: as the spec's plotting says).
+    `ink_ppu` (lo, hi): the outlines faded in from lo to hi pixels per length unit, none below lo (bodies a pixel or two across)."""
     import imageio.v2 as iio
     import pyvista as pv
     import exp23_studio as e23
@@ -1517,7 +1520,7 @@ def render(key, run=None, name=None, last_only=False, max_frames=300, fps=25, ro
             gval = np.clip(np.nan_to_num(np.asarray(zz[key], np.float64)[..., int(glow.get("channel", 0))]), 0.0, 1.0)      # [rows, cells]
             gcol = np.array(to_rgb(glow["colour"])) * 255.0
     bonds_of = None                                                # per stored row, the pairs of bodies that hold a bond (bound density above 0.5), when the spec asks for their lines
-    if (spec.get("plotting") or {}).get("bond_lines"):
+    if (spec.get("plotting") or {}).get("bond_lines") if bond_lines is None else bond_lines:
         zb_ = _load(os.path.join(GD, run, "trajectory.npz"))
         if "junction__rho" in zb_.files:
             jo, jr = zb_["junction__occ"], zb_["junction__rho"][..., 0]
@@ -1530,50 +1533,84 @@ def render(key, run=None, name=None, last_only=False, max_frames=300, fps=25, ro
     ks = [rows - 1] if last_only else sorted(set(range(0, rows, max(1, math.ceil(rows / max_frames)))) | {rows - 1})
     if rows_sel is not None:                                     # a share of the rows (render_panels: one process of several)
         ks = [k_ for k_ in ks if k_ in set(rows_sel)]
+    if path is not None:
+        ks = [int(math.floor(float(p_[0]))) for p_ in path]
+        dist0, Rb0 = dist, 0.5 * float(np.linalg.norm(hi - lo))
+        up_ = np.asarray(up, np.float64)
+        right_ = np.cross(up_, view)
+        right_ /= np.linalg.norm(right_)
+        mrg = 3.0                                                # length units: a body's reach past the frame edge
+        _xc = {}
+
+        def _row_x(kf):
+            k0 = int(math.floor(kf))
+            a_ = kf - k0
+            for kk in (k0, k0 + 1):
+                if kk < rows and kk not in _xc:
+                    if len(_xc) >= 2:
+                        _xc.pop(min(_xc))
+                    _xc[kk] = np.asarray(R.positions(kk), np.float32)
+            return _xc[k0] if a_ == 0.0 or k0 + 1 >= rows else (1.0 - a_) * _xc[k0] + a_ * _xc[k0 + 1]
+
+        def _in_view(P, pid, foc, dist):
+            v = P - (foc + dist * view)
+            d = -(v @ view)
+            ok = (d > 0) & (np.abs(v @ right_) < d * tn * W / Hh + mrg) & (np.abs(v @ up_) < d * tn + mrg)
+            return np.isin(pid, np.unique(pid[ok]))
     os.makedirs(DATA, exist_ok=True)
     out_mp4, out_png = os.path.join(DATA, name + ".mp4"), os.path.join(DATA, name + ".png")
     writer = None if last_only else iio.get_writer(out_mp4, fps=int(fps), quality=8, macro_block_size=16)
     frame = None
     for j, k in enumerate(ks):
-        X = R.positions(k)
-        idx = np.flatnonzero(R.occ[k])
-        idx = idx[np.argsort(R.pid[k][idx], kind="stable")]
-        cut = np.flatnonzero(np.diff(R.pid[k][idx])) + 1
-        surfs = []
-        centre = {}
-        sec = (spec.get("plotting") or {}).get("section_z") if use_section else None
-        # >>> FAST_DRAW: exp09_render_fast.frame gives what this loop and the merge under it build -- the same vertices, normals, triangles, colours -- or None (it says why)
-        fast = None if RF is None else RF.frame(R, k, X, idx, cut, spec, sec, lo, hi, ncell, MIN_PTS, fill, idc, f_body, gval, gcol, h_vox, iso, blur)
-        for part in (np.split(idx, cut) if fast is None else ()):
-            c = int(R.pid[k][part[0]])
-            if len(part) < int((spec.get("plotting") or {}).get("min_points", MIN_PTS)) or c >= ncell:
-                continue
-            Xb = X[part]
-            cz = Xb.mean(0)
-            if (spec.get("plotting") or {}).get("periodic"):            # a periodic box: the body shifted by whole periods, its centre inside the box
-                Lb_ = hi - lo
-                sh_ = -Lb_ * np.floor((cz - lo) / Lb_)
-                Xb, cz = Xb + sh_, cz + sh_
-            if sec and not (float(sec[0]) <= cz[2] <= float(sec[1])):          # a deep box: only the bodies of the drawn slice
-                continue
-            centre[c] = cz
-            s = e23._cell_surface(Xb, R.v, h_vox, iso=iso, blur=blur)
-            if s is None:
-                continue
-            if gval is None or k >= gval.shape[0]:
-                col = fill[c]
-            elif gval.ndim == 3:                                         # the mix of the three colours, with the body's own fixed shade factor
-                col = np.clip(np.rint((gval[k, c][:, None] * gcol).sum(0) * f_body[c]), 0, 255).astype(np.uint8)
+        if path is not None:
+            foc, dist = np.asarray(path[j][1], np.float64), dist0 / float(path[j][2])
+            pl.camera.focal_point, pl.camera.position = tuple(foc), tuple(foc + dist * view)
+            px_per_unit = Hh / (2.0 * dist * tn)
+            wpp = 1.0 / px_per_unit
+            near, far = dist - Rb0, dist + Rb0
+        kf = float(path[j][0]) if path is not None else float(k)
+        if not (path is not None and j and path[j] is path[j - 1]):  # the same frame again: its surfaces kept
+            X = R.positions(k) if path is None else _row_x(kf)
+            idx = np.flatnonzero(R.occ[k])
+            if path is not None:
+                idx = idx[_in_view(X[idx], R.pid[k][idx], foc, dist)]
+            idx = idx[np.argsort(R.pid[k][idx], kind="stable")]
+            cut = np.flatnonzero(np.diff(R.pid[k][idx])) + 1
+            surfs = []
+            centre = {}
+            sec = (spec.get("plotting") or {}).get("section_z") if use_section else None
+            # >>> FAST_DRAW: exp09_render_fast.frame gives what this loop and the merge under it build -- the same vertices, normals, triangles, colours -- or None (it says why)
+            fast = None if RF is None else RF.frame(R, k, X, idx, cut, spec, sec, lo, hi, ncell, MIN_PTS, fill, idc, f_body, gval, gcol, h_vox, iso, blur)
+            for part in (np.split(idx, cut) if fast is None else ()):
+                c = int(R.pid[k][part[0]])
+                if len(part) < int((spec.get("plotting") or {}).get("min_points", MIN_PTS)) or c >= ncell:
+                    continue
+                Xb = X[part]
+                cz = Xb.mean(0)
+                if (spec.get("plotting") or {}).get("periodic"):            # a periodic box: the body shifted by whole periods, its centre inside the box
+                    Lb_ = hi - lo
+                    sh_ = -Lb_ * np.floor((cz - lo) / Lb_)
+                    Xb, cz = Xb + sh_, cz + sh_
+                if sec and not (float(sec[0]) <= cz[2] <= float(sec[1])):          # a deep box: only the bodies of the drawn slice
+                    continue
+                centre[c] = cz
+                s = e23._cell_surface(Xb, R.v, h_vox, iso=iso, blur=blur)
+                if s is None:
+                    continue
+                if gval is None or k >= gval.shape[0]:
+                    col = fill[c]
+                elif gval.ndim == 3:                                         # the mix of the three colours, with the body's own fixed shade factor
+                    col = np.clip(np.rint((gval[k, c][:, None] * gcol).sum(0) * f_body[c]), 0, 255).astype(np.uint8)
+                else:
+                    col = np.rint(fill[c] * (1.0 - gval[k, c]) + gcol * gval[k, c]).astype(np.uint8)
+                s["rgb"] = np.tile(col, (s.n_points, 1))
+                s["idrgb"] = np.tile(idc[c], (s.n_points, 1))
+                surfs.append(s)
+            if fast is not None:
+                merged, centre, surfs = fast                           # `surfs`: a range as long as the bodies drawn (the clock's count)
             else:
-                col = np.rint(fill[c] * (1.0 - gval[k, c]) + gcol * gval[k, c]).astype(np.uint8)
-            s["rgb"] = np.tile(col, (s.n_points, 1))
-            s["idrgb"] = np.tile(idc[c], (s.n_points, 1))
-            surfs.append(s)
-        if fast is not None:
-            merged, centre, surfs = fast                           # `surfs`: a range as long as the bodies drawn (the clock's count)
-        else:
-            merged = surfs[0] if len(surfs) == 1 else pv.merge(surfs, merge_points=False)
-        # <<< FAST_DRAW
+                merged = surfs[0] if len(surfs) == 1 else pv.merge(surfs, merge_points=False)
+            # <<< FAST_DRAW
         # pass 1: the bodies in their id colours, unlit -- which body each pixel shows -- and the depth of the frame
         pl.add_mesh(merged, scalars="idrgb", rgb=True, lighting=False, name="cell_all", show_scalar_bar=False, opacity=1.0, reset_camera=False)
         pl.renderer.ResetCameraClippingRange()
@@ -1603,7 +1640,11 @@ def render(key, run=None, name=None, last_only=False, max_frames=300, fps=25, ro
             for ax, sh in ((0, 1), (0, -1), (1, 1), (1, -1)):
                 hard |= sp_ & np.roll(sp_, sh, axis=ax) & (np.roll(code, sh, axis=ax) != code)
             crop = (slice(pad, -pad), slice(pad, -pad))
-            img = flat_ink.apply(flat_ink.shade(img, D, scene, wpp), np.zeros_like(scene), cell[crop], hard[crop])
+            shaded = flat_ink.shade(img, D, scene, wpp)
+            w_ink = 1.0 if ink_ppu is None else float(np.clip((px_per_unit - ink_ppu[0]) / (ink_ppu[1] - ink_ppu[0]), 0.0, 1.0))
+            img = flat_ink.apply(shaded, np.zeros_like(scene), cell[crop], hard[crop]) if w_ink > 0.0 else shaded
+            if 0.0 < w_ink < 1.0:
+                img = np.clip(w_ink * img.astype(np.float64) + (1.0 - w_ink) * shaded.astype(np.float64), 0, 255).astype(np.uint8)
             mix = (FADE * np.clip((D - near) / max(far - near, 1e-9), 0.0, 1.0))[..., None]     # the far bodies paler, lines included
             img = np.where(scene[..., None], np.clip(img * (1.0 - mix) + ground[None, None] * mix, 0, 255), img).astype(np.uint8)
         if bonds_of is not None:                                     # the bonds, over the bodies: white lines 3 px wide, centre to centre, at the far face as faint as the bodies there
@@ -1626,7 +1667,7 @@ def render(key, run=None, name=None, last_only=False, max_frames=300, fps=25, ro
                     dr.line([_px(centre[a_]), _px(centre[b_])], fill=(255, 255, 255, al), width=3)
                 img = np.array(Image.alpha_composite(Image.fromarray(np.ascontiguousarray(img)).convert("RGBA"), over).convert("RGB"))
         frame = _bar_nm(img, px_per_unit) if bar else img
-        frame = _clock(frame, (CLOCK(k) if callable(CLOCK) else CLOCK) or f"{len(surfs)} bodies   t = {k * stride_f * float(g.get('dt', 1.0)) * TIME_US:.0f} µs")
+        frame = _clock(frame, (CLOCK(kf if path is not None else k) if callable(CLOCK) else CLOCK) or f"{len(surfs)} bodies   t = {kf * stride_f * float(g.get('dt', 1.0)) * TIME_US:.0f} µs")
         if FRAME_HOOK is not None:                                 # big scenes: the whole slab's inset over the frame (render_piece)
             frame = FRAME_HOOK(k, frame)
         if writer is not None:

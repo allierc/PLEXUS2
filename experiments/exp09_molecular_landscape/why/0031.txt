@@ -1,0 +1,5 @@
+time   2026-12-01 15:03:42
+run    /groups/saalfeld/home/allierc/GraphData/graphs_data/tissue/kpr02_g16 (mpm; ink look, every cell its own colour, by id, tools/exp29_studio.py)
+drawn  61 of 61 stored rows (one every 200 frames), A red, B yellow, Oskar blue, torn bodies (size past 2x frame 0) white, held bonds white lines
+insets held bonds Osk-A and Osk-B against time; end-to-end length of the Oskar molecules and of the A and B strands; the bodies' size by type (all now over frame 0, white)
+why    kpr02_g16: step 29's scene (kpr02_pts) with each molecule's MPM grid 16^3 over the same 24 nm box (spacing 1.5 nm = 1.5 point spacings, was 1 nm = 1), the contact lattice kept at 1 nm: do the monomers still tear (step 29: 92 of 4,500 past 2x their size by frame 12,000)

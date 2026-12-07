@@ -1,0 +1,5 @@
+time   2026-12-01 20:29:47
+run    /groups/saalfeld/home/allierc/GraphData/graphs_data/tissue/exp09_er_lp3_t10_walls_dt4 (point; ink look, every cell its own colour, by id, tools/exp29_studio.py)
+drawn  401 of 1999 stored rows; activator scale 0..1 (99.5th percentile of the whole run)
+insets cells 1290 -> 1290; activator distribution; cell volume (µm³) mean 0.0001131 -> 0.0001131, y to 0.0001188
+why    exp09_er_lp3_t10_walls_dt4: step 39 (engage-and-release in the geometry of the paper's code: walls 3 beads deep, anchors 2 beads from their walls, Pol II-Pol II 1.0 kT, threshold 10 Ser5P, activation 1 per min) with the MD time step divided by 4 (0.00125 instead of the paper's 0.005; 800 steps per 0.6 s reaction step): does the time step change the cluster or the gene's visits; super-enhancer dark blue, Pol II pink, gene red induced / yellow active, RBP/RNP hidden

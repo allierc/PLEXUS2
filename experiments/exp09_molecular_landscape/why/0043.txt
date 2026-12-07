@@ -1,0 +1,5 @@
+time   2026-12-02 09:07:19
+run    /groups/saalfeld/home/allierc/GraphData/graphs_data/tissue/exp09_er_lp3_t10_walls_dt4 (point; ink look, every cell its own colour, by id, tools/exp29_studio.py)
+drawn  1999 of 1999 stored rows; activator scale 0..1 (99.5th percentile of the whole run)
+insets cells 1290 -> 1290; activator distribution; cell volume (µm³) mean 0.0001131 -> 0.0001131, y to 0.0001188
+why    exp09_er_lp3_t10_walls_dt4 REDRAWN SMOOTH: step 40's run (MD time step / 4, the gene docks at 1.6 min and is released at 6.4 min) with EVERY stored frame, one per 0.6 s (steps 39-42 show every 5th, one per 3 s), 20 fps; super-enhancer dark blue, Pol II pink, gene red induced / yellow active, RBP/RNP hidden

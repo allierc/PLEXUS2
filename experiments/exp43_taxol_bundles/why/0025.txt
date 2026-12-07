@@ -1,0 +1,5 @@
+time   2026-12-05 04:45:34
+run    /groups/saalfeld/home/allierc/GraphData/graphs_data/tissue/exp43_micro_membrane_v9 (mpm; ink look, every cell its own colour, by id, tools/exp29_studio.py)
+drawn  122 of 242 stored rows; activator scale 0..1 (99.5th percentile of the whole run)
+insets cells 67272 -> 67272; activator distribution; cell volume (µm³) mean 1.382e-05 -> 1.382e-05, y to 1.452e-05
+why    step 21 with the paper's physics for tubule bending and motor force: chain springs 5.4 against 4.0, a bending rigidity of 10 pN um2 (persistence length 2400 um); each motor body pushes at most 2 pN, so a 3-body motor at most the 6 pN stall force (it pushed up to 530 pN before, which buckled the tubules). 9.6 x 9.6 um periodic membrane plane, 132 microtubules of 3.5 um, 8000 KIF5B magenta and 8000 NCD cyan; 120000 frames, 1.5 s, on an H200. White lines are held bonds

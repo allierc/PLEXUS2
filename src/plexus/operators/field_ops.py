@@ -64,7 +64,7 @@ class ScalarField(Field):
                  per_axis=False, world_size=None):
         super().__init__(name, couples_to)
         self.C = int(components)
-        self.R = int(res)
+        self.R = int(res) if not per_axis or float(res).is_integer() else float(res)      # per_axis: a fraction of a pixel per world unit is allowed (2 um cells)
         self.width = float(width)
         self.dim = int(dim)
         self.nx = int(round(self.width * self.R))      # square pixels, dx = 1/R
