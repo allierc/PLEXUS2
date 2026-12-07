@@ -80,4 +80,32 @@ Open the watcher in a browser with `python Plexus_gui.py` (it opens http://127.0
 
 ![watcher](watcher.png)
 
+## Microtubules and motors
+
+Two simulations of microtubules moved by KIF5B and NCD motors, both steps of the record `experiments/exp43_taxol_bundles`. Set the data root to the repository first:
+
+```bash
+export PLEXUS_OUTPUT_ROOT=$PWD
+```
+
+Agents, Cytosim's rules (a 50 µm periodic square, 1 h at 1 ms steps, about 5.5 h on one GPU):
+
+```bash
+python Plexus_Main.py -o generate config/active_matter/exp43_agent_v2.yaml
+python tools/exp43_meso_view.py active_matter/exp43_agent_v2     # draws its movie for the watcher
+```
+
+<video src="https://github.com/allierc/PLEXUS2/raw/main/exp43_agent_model.mp4" controls></video>
+
+Micro model, Material Point Method (a 9.6 µm periodic square, 132 microtubules, 1.5 s; about 20 h on an H200 GPU):
+
+```bash
+python Plexus_Main.py -o generate config/tissue/exp43_micro_membrane_v9.yaml
+PLEXUS_BUILDER=experiments/exp43_taxol_bundles python tools/exp29_studio.py tissue/exp43_micro_membrane_v9 --dots 1.7 --cell-colours type --bond-lines --bond-pairs MT-KIF5B MT-NCD --chain-length KIF5B+NCD MT --body-size MT+KIF5B+NCD --mark-torn 2.0 --why micro     # draws its movie for the watcher, about 1 h
+```
+
+<video src="https://github.com/allierc/PLEXUS2/raw/main/exp43_micro_model.mp4" controls></video>
+
+Then open the watcher on this record: `python Plexus_gui.py`, and http://127.0.0.1:8799/watch?rec=experiments/exp43_taxol_bundles.
+
 To start a new experiment, follow [`experiments/INSTRUCTION.md`](experiments/INSTRUCTION.md).
