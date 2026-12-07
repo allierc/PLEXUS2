@@ -95,7 +95,9 @@ python Plexus_Main.py -o generate config/active_matter/exp43_agent_v2.yaml
 python tools/exp43_meso_view.py active_matter/exp43_agent_v2     # draws its movie for the watcher
 ```
 
-<video src="https://github.com/allierc/PLEXUS2/raw/main/exp43_agent_model.mp4" controls></video>
+[![exp43_agent_model](exp43_agent_model.webp)](exp43_agent_model.mp4)
+
+The full movie: [exp43_agent_model.mp4](exp43_agent_model.mp4).
 
 Micro model, Material Point Method (a 9.6 µm periodic square, 132 microtubules, 1.5 s; about 20 h on an H200 GPU):
 
@@ -104,7 +106,9 @@ python Plexus_Main.py -o generate config/tissue/exp43_micro_membrane_v9.yaml
 PLEXUS_BUILDER=experiments/exp43_taxol_bundles python tools/exp29_studio.py tissue/exp43_micro_membrane_v9 --dots 1.7 --cell-colours type --bond-lines --bond-pairs MT-KIF5B MT-NCD --chain-length KIF5B+NCD MT --body-size MT+KIF5B+NCD --mark-torn 2.0 --why micro     # draws its movie for the watcher, about 1 h
 ```
 
-<video src="https://github.com/allierc/PLEXUS2/raw/main/exp43_micro_model.mp4" controls></video>
+[![exp43_micro_model](exp43_micro_model.webp)](exp43_micro_model.mp4)
+
+The full movie: [exp43_micro_model.mp4](exp43_micro_model.mp4).
 
 Then open the watcher on this record: `python Plexus_gui.py`, and http://127.0.0.1:8799/watch?rec=experiments/exp43_taxol_bundles.
 
